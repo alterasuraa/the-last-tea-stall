@@ -1,3 +1,4 @@
+mod menu;
 mod bike_model;
 mod bike_motion;
 mod ride_fx;
@@ -26,6 +27,7 @@ fn main() {
         .insert_resource(ClearColor(Color::srgb(0.025, 0.03, 0.05)))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
+                mode: menu::window_mode(),
                 title: "Last Tea Stall".into(),
                 ..default()
             }),
@@ -37,6 +39,9 @@ fn main() {
             Startup,
             (setup, roadside::setup, stall::setup, ride_fx::setup),
         )
+        .init_resource::<menu::Menu>()
+        .add_systems(Startup, menu::setup)
+        .add_systems(Update, menu::update)
         .add_systems(
             Update,
             (
@@ -47,7 +52,9 @@ fn main() {
                 bike_motion::animate,
                 stall::update_hint,
             )
-                .chain(),
+                .chain()
+                .run_if(menu::riding)
+                .after(menu::update),
         )
         .run();
 }
@@ -108,6 +115,7 @@ fn setup(
 }
 
 fn ride(
+    menu: Res<menu::Menu>,
     mut commands: Commands,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -119,7 +127,7 @@ fn ride(
     let dt = time.delta_secs().min(0.05);
 
     for (mut bike, mut pose) in &mut bikes {
-        if keys.just_pressed(KeyCode::KeyR) {
+        if keys.just_pressed(KeyCode::KeyR) || menu.restart {
             *arrival = stall::Arrival::default();
             *potholes = ride_fx::Potholes::default();
             *bike = Bike::default();

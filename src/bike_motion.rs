@@ -80,6 +80,7 @@ pub(super) struct MotionState {
 }
 
 pub(super) fn animate(
+    menu: Res<crate::menu::Menu>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     bikes: Query<(&Bike, &Transform), Without<MotionPart>>,
@@ -98,7 +99,7 @@ pub(super) fn animate(
     };
 
     let dt = time.delta_secs().min(0.05);
-    let restarting = keys.just_pressed(KeyCode::KeyR);
+    let restarting = keys.just_pressed(KeyCode::KeyR) || menu.restart;
     if restarting {
         *state = MotionState::default();
     }
