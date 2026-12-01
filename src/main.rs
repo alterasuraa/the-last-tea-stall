@@ -1,6 +1,7 @@
 mod ride_fx;
 mod roadside;
 mod stall;
+mod track;
 use bevy::prelude::*;
 
 const ROAD_END: f32 = -440.0;
@@ -13,6 +14,9 @@ struct Bike {
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
 }
+
+#[derive(Component)]
+struct BikeRig;
 
 fn main() {
     App::new()
@@ -34,6 +38,7 @@ fn main() {
             Update,
             (
                 ride,
+                follow_track,
                 ride_fx::sync_potholes,
                 ride_fx::update_engine,
                 stall::update_hint,
@@ -52,9 +57,9 @@ fn setup(
     ambient.brightness = 35.0;
 
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(8.0, 0.1, -ROAD_END + 20.0))),
+        Mesh3d(meshes.add(track::road_mesh(ROAD_END))),
         MeshMaterial3d(materials.add(Color::srgb(0.20, 0.20, 0.22))),
-        Transform::from_xyz(0.0, -0.05, ROAD_END * 0.5),
+        Transform::default(),
     ));
 
     let stripe = meshes.add(Cuboid::new(0.12, 0.01, 1.8));
@@ -63,15 +68,20 @@ fn setup(
         commands.spawn((
             Mesh3d(stripe.clone()),
             MeshMaterial3d(paint.clone()),
-            Transform::from_xyz(0.0, 0.01, -6.0 * i as f32),
+            track::place(Transform::from_xyz(0.0, 0.01, -6.0 * i as f32)),
         ));
     }
 
     let body = meshes.add(Cuboid::new(0.44, 0.52, 1.65));
     let maroon = materials.add(Color::srgb(0.43, 0.06, 0.10));
 
+    commands.spawn((Bike::default(), Transform::from_xyz(-1.4, 0.0, 0.0)));
     commands
-        .spawn((Bike::default(), Transform::from_xyz(-1.4, 0.0, 0.0)))
+        .spawn((
+            BikeRig,
+            Transform::from_xyz(-1.4, 0.0, 0.0),
+            Visibility::default(),
+        ))
         .with_children(|bike| {
             bike.spawn((
                 Mesh3d(body),
@@ -143,8 +153,11 @@ fn ride(
             i8::from(keys.pressed(KeyCode::KeyD)) - i8::from(keys.pressed(KeyCode::KeyA));
         let lateral_speed = (bike.speed * 0.3).min(3.5);
         let right_edge = stall::right_edge(pose.translation.z);
-        pose.translation.x =
-            (pose.translation.x + f32::from(steering) * lateral_speed * dt).clamp(-3.5, right_edge);
+        pose.translation.x = (pose.translation.x
+            + (f32::from(steering) * lateral_speed
+                + track::outward_drift(pose.translation.z, bike.speed))
+                * dt)
+            .clamp(-3.5, right_edge);
 
         let old_z = pose.translation.z;
         let new_z = (old_z - bike.speed * dt).max(ROAD_END);
@@ -170,4 +183,13 @@ fn ride(
 fn braking_acceleration(pressure: &mut f32, dt: f32) -> f32 {
     *pressure = (*pressure + dt / BRAKE_RAMP_SECONDS).min(1.0);
     -2.0 - 9.0 * *pressure
+}
+
+fn follow_track(
+    bikes: Query<&Transform, With<Bike>>,
+    mut rigs: Query<&mut Transform, (With<BikeRig>, Without<Bike>)>,
+) {
+    if let (Ok(bike), Ok(mut rig)) = (bikes.single(), rigs.single_mut()) {
+        *rig = track::place(*bike);
+    }
 }

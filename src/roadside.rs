@@ -11,7 +11,7 @@ pub(super) fn setup(
 ) {
     let ground = materials.add(Color::srgb(0.075, 0.090, 0.074));
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(72.0, 0.1, -ROAD_END + 30.0))),
+        Mesh3d(meshes.add(Cuboid::new(320.0, 0.1, -ROAD_END + 30.0))),
         MeshMaterial3d(ground),
         Transform::from_xyz(0.0, -0.12, ROAD_END * 0.5),
     ));
@@ -28,7 +28,7 @@ pub(super) fn setup(
 
     for (fraction, side) in [
         (0.14, -1.0),
-        (0.31, 1.0),
+        (0.235, 1.0),
         (0.49, -1.0),
         (0.72, 1.0),
         (0.86, -1.0),
@@ -57,7 +57,7 @@ pub(super) fn setup(
             commands.spawn((
                 Mesh3d(column.clone()),
                 MeshMaterial3d(material.clone()),
-                Transform::from_translation(center).with_scale(size),
+                super::track::place(Transform::from_translation(center).with_scale(size)),
             ));
         }
 
@@ -70,7 +70,11 @@ pub(super) fn setup(
                 outer_angle: 0.79,
                 ..default()
             },
-            Transform::from_xyz(head_x, 4.26, z).looking_at(Vec3::new(side * 1.5, 0.0, z), Vec3::Z),
+            Transform::from_translation(super::track::position(Vec3::new(head_x, 4.26, z)))
+                .looking_at(
+                    super::track::position(Vec3::new(side * 1.5, 0.0, z)),
+                    Vec3::Z,
+                ),
         ));
     }
 }
@@ -124,7 +128,7 @@ fn spawn_palms(
             commands.spawn((
                 Mesh3d(trunk.clone()),
                 MeshMaterial3d(bark.clone()),
-                Transform::from_translation((start + end) * 0.5)
+                Transform::from_translation(super::track::position((start + end) * 0.5))
                     .with_rotation(Quat::from_rotation_arc(Vec3::Y, direction.normalize()))
                     .with_scale(Vec3::new(width, direction.length() + 0.05, width)),
             ));
@@ -138,7 +142,7 @@ fn spawn_palms(
             commands.spawn((
                 Mesh3d(frond.clone()),
                 MeshMaterial3d(foliage.clone()),
-                Transform::from_translation(start)
+                Transform::from_translation(super::track::position(start))
                     .with_rotation(Quat::from_rotation_y(yaw) * Quat::from_rotation_x(lift))
                     .with_scale(Vec3::new(spread, spread, spread)),
             ));

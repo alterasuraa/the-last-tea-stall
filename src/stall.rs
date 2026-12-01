@@ -53,7 +53,7 @@ pub(super) fn setup(
         commands.spawn((
             Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
             MeshMaterial3d(material.clone()),
-            pose,
+            super::track::place(pose),
         ));
     };
 
@@ -123,7 +123,7 @@ pub(super) fn setup(
             range: 22.0,
             ..default()
         },
-        Transform::from_xyz(7.22, 2.38, STALL_Z),
+        super::track::place(Transform::from_xyz(7.22, 2.38, STALL_Z)),
     ));
 
     commands.spawn((

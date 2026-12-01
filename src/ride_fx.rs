@@ -55,7 +55,7 @@ pub(super) struct Potholes(pub(super) Vec<(f32, f32)>);
 impl Default for Potholes {
     fn default() -> Self {
         // Keep the start and the approach to the stall clear.
-        let span = -ROAD_END - 74.0;
+        let span = -ROAD_END - 74.0 - super::track::POTHOLE_GAP;
         if span <= 0.0 {
             return Self(Vec::new());
         }
@@ -73,7 +73,7 @@ impl Default for Potholes {
                 .enumerate()
                 .map(|(i, offset)| {
                     let x = rand::random_range(-2.8..=2.8);
-                    let z = -(14.0 + offset + 10.0 * i as f32);
+                    let z = super::track::pothole_z(14.0 + offset + 10.0 * i as f32);
                     (x, z)
                 })
                 .collect(),
@@ -111,7 +111,7 @@ pub(super) fn setup(
             PotholeMarker(i),
             Mesh3d(mesh.clone()),
             MeshMaterial3d(surface.clone()),
-            Transform::from_xyz(x, 0.015, z),
+            super::track::place(Transform::from_xyz(x, 0.015, z)),
         ));
     }
 
@@ -166,7 +166,7 @@ pub(super) fn sync_potholes(
     if potholes.is_changed() {
         for (marker, mut pose) in &mut markers {
             let (x, z) = potholes.0[marker.0];
-            pose.translation = Vec3::new(x, 0.015, z);
+            *pose = super::track::place(Transform::from_xyz(x, 0.015, z));
         }
     }
 }
