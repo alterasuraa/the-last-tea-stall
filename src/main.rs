@@ -1,14 +1,17 @@
 mod ride_fx;
+mod roadside;
 mod stall;
 use bevy::prelude::*;
 
 const ROAD_END: f32 = -440.0;
 const MAX_SPEED: f32 = 110.0 / ride_fx::KMH_PER_MPS;
+const BRAKE_RAMP_SECONDS: f32 = 0.18;
 
 #[derive(Component, Default)]
 struct Bike {
     speed: f32,
     gearbox: ride_fx::Gearbox,
+    brake_pressure: f32,
 }
 
 fn main() {
@@ -23,7 +26,10 @@ fn main() {
         }))
         .init_resource::<stall::Arrival>()
         .init_resource::<ride_fx::Potholes>()
-        .add_systems(Startup, (setup, stall::setup, ride_fx::setup))
+        .add_systems(
+            Startup,
+            (setup, roadside::setup, stall::setup, ride_fx::setup),
+        )
         .add_systems(
             Update,
             (
@@ -121,11 +127,14 @@ fn ride(
         bike.gearbox.update(speed, throttle, dt);
 
         let acceleration = if braking {
-            -11.0
-        } else if throttle {
-            bike.gearbox.drive_acceleration()
+            braking_acceleration(&mut bike.brake_pressure, dt)
         } else {
-            -2.0
+            bike.brake_pressure = 0.0;
+            if throttle {
+                bike.gearbox.drive_acceleration()
+            } else {
+                -2.0
+            }
         };
 
         bike.speed = (bike.speed + acceleration * dt).clamp(0.0, MAX_SPEED);
@@ -156,4 +165,9 @@ fn ride(
             bike.speed = 0.0;
         }
     }
+}
+
+fn braking_acceleration(pressure: &mut f32, dt: f32) -> f32 {
+    *pressure = (*pressure + dt / BRAKE_RAMP_SECONDS).min(1.0);
+    -2.0 - 9.0 * *pressure
 }
