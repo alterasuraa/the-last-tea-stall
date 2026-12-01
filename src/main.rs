@@ -1,3 +1,4 @@
+mod bike_model;
 mod ride_fx;
 mod roadside;
 mod stall;
@@ -72,8 +73,7 @@ fn setup(
         ));
     }
 
-    let body = meshes.add(Cuboid::new(0.44, 0.52, 1.65));
-    let maroon = materials.add(Color::srgb(0.43, 0.06, 0.10));
+    let body_parts = bike_model::build(&mut meshes, &mut materials);
 
     commands.spawn((Bike::default(), Transform::from_xyz(-1.4, 0.0, 0.0)));
     commands
@@ -83,11 +83,9 @@ fn setup(
             Visibility::default(),
         ))
         .with_children(|bike| {
-            bike.spawn((
-                Mesh3d(body),
-                MeshMaterial3d(maroon),
-                Transform::from_xyz(0.0, 0.53, 0.0),
-            ));
+            for part in body_parts {
+                bike.spawn(part);
+            }
             bike.spawn((
                 Camera3d::default(),
                 Transform::from_xyz(0.0, 2.8, 5.8).looking_at(Vec3::new(0.0, 0.4, -8.0), Vec3::Y),
