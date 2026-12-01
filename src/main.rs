@@ -1,4 +1,5 @@
 mod bike_model;
+mod bike_motion;
 mod ride_fx;
 mod roadside;
 mod stall;
@@ -12,6 +13,7 @@ const BRAKE_RAMP_SECONDS: f32 = 0.18;
 #[derive(Component, Default)]
 struct Bike {
     speed: f32,
+    bump_count: u32,
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
 }
@@ -42,6 +44,7 @@ fn main() {
                 follow_track,
                 ride_fx::sync_potholes,
                 ride_fx::update_engine,
+                bike_motion::animate,
                 stall::update_hint,
             )
                 .chain(),
@@ -83,10 +86,9 @@ fn setup(
             Visibility::default(),
         ))
         .with_children(|bike| {
-            for part in body_parts {
-                bike.spawn(part);
-            }
+            bike_motion::spawn_model(bike, body_parts);
             bike.spawn((
+                bike_motion::ChaseCamera,
                 Camera3d::default(),
                 Transform::from_xyz(0.0, 2.8, 5.8).looking_at(Vec3::new(0.0, 0.4, -8.0), Vec3::Y),
             ));
@@ -162,6 +164,7 @@ fn ride(
         for &(x, z) in &potholes.0 {
             if old_z > z && new_z <= z && (pose.translation.x - x).abs() < 0.7 {
                 bike.speed *= 0.5;
+                bike.bump_count = bike.bump_count.wrapping_add(1);
                 sounds.play_bump(&mut commands);
             }
         }

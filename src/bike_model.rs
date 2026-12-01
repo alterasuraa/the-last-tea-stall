@@ -1,14 +1,23 @@
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+pub(super) const WHEEL_RADIUS: f32 = 0.322;
+
+pub(super) type ModelPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform);
+
+pub(super) struct ModelParts {
+    pub(super) body: Vec<ModelPart>,
+    pub(super) wheels: Vec<(Vec3, Vec<ModelPart>)>,
+}
+
 pub(super) fn build(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
-) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
+) -> ModelParts {
     let block = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let rod = meshes.add(Cylinder::new(0.5, 1.0));
     let rounded = meshes.add(Sphere::new(1.0).mesh().ico(2).expect("valid bike mesh"));
-    let tire = meshes.add(Torus::new(0.224, 0.322));
+    let tire = meshes.add(Torus::new(0.224, WHEEL_RADIUS));
     let rim = meshes.add(Torus::new(0.215, 0.244));
 
     let maroon = materials.add(StandardMaterial {
@@ -37,18 +46,21 @@ pub(super) fn build(
         ..default()
     });
 
-    let mut parts = Vec::new();
-    let mut part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, pose| {
-        parts.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
-    };
     let at = |x, y, z, sx, sy, sz| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
     let wheel_rotation = Quat::from_rotation_z(FRAC_PI_2);
-    let wheel_height = 0.322;
+    let wheel_height = WHEEL_RADIUS;
     let front_z = -0.75;
     let rear_z = 0.68;
 
+    let mut wheels = Vec::with_capacity(2);
     for z in [front_z, rear_z] {
         let center = Vec3::new(0.0, wheel_height, z);
+        let mut wheel = Vec::new();
+        let mut part =
+            |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, mut pose: Transform| {
+                pose.translation -= center;
+                wheel.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+            };
         part(
             &tire,
             &rubber,
@@ -77,7 +89,13 @@ pub(super) fn build(
                 tube(center + offset * 0.052, center + offset * 0.227, 0.010),
             );
         }
+        wheels.push((center, wheel));
     }
+
+    let mut body = Vec::new();
+    let mut part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, pose| {
+        body.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+    };
 
     // Overlapping panels follow each wheel rather than using a flat mudguard.
     for (z, from, to) in [(front_z, -58.0_f32, 59.0_f32), (rear_z, -43.0, 81.0)] {
@@ -189,7 +207,7 @@ pub(super) fn build(
     part(&rounded, &tail, at(0.0, 0.603, 1.053, 0.087, 0.044, 0.027));
     part(&block, &metal, at(0.0, 0.495, 1.051, 0.126, 0.044, 0.008));
 
-    parts
+    ModelParts { body, wheels }
 }
 
 fn tube(from: Vec3, to: Vec3, diameter: f32) -> Transform {
