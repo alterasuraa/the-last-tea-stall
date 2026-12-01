@@ -3,7 +3,7 @@ use bevy::prelude::*;
 
 use super::{
     Bike,
-    bike_model::{ModelParts, WHEEL_RADIUS},
+    bike_model::{ModelParts, STEERING_PIVOT, WHEEL_RADIUS, Wheel},
 };
 
 const CHASE_OFFSET: Vec3 = Vec3::new(0.0, 2.8, 5.8);
@@ -14,6 +14,7 @@ const BUMP_DURATION: f32 = 0.48;
 pub(super) enum MotionPart {
     Lean,
     Body,
+    Steering,
     Wheel,
 }
 
@@ -38,25 +39,40 @@ pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) {
             }
         });
 
-        for (center, parts) in model.wheels {
-            lean.spawn((
-                MotionPart::Wheel,
-                Transform::from_translation(center),
-                Visibility::default(),
-            ))
-            .with_children(|wheel| {
-                for part in parts {
-                    wheel.spawn(part);
-                }
-            });
-        }
+        lean.spawn((
+            MotionPart::Steering,
+            Transform::from_translation(STEERING_PIVOT),
+            Visibility::default(),
+        ))
+        .with_children(|steering| {
+            for part in model.front_end {
+                steering.spawn(part);
+            }
+            spawn_wheel(steering, model.front_wheel, STEERING_PIVOT);
+        });
+        spawn_wheel(lean, model.rear_wheel, Vec3::ZERO);
     });
+}
+
+fn spawn_wheel(parent: &mut ChildSpawnerCommands, (center, parts): Wheel, origin: Vec3) {
+    parent
+        .spawn((
+            MotionPart::Wheel,
+            Transform::from_translation(center - origin),
+            Visibility::default(),
+        ))
+        .with_children(|wheel| {
+            for part in parts {
+                wheel.spawn(part);
+            }
+        });
 }
 
 #[derive(Default)]
 pub(super) struct MotionState {
     wheel_angle: f32,
     lean: f32,
+    steering_angle: f32,
     last_bump: u32,
     bump_time: Option<f32>,
     camera_world: Option<Vec3>,
@@ -82,7 +98,8 @@ pub(super) fn animate(
     };
 
     let dt = time.delta_secs().min(0.05);
-    if keys.just_pressed(KeyCode::KeyR) {
+    let restarting = keys.just_pressed(KeyCode::KeyR);
+    if restarting {
         *state = MotionState::default();
     }
     if bike.bump_count != state.last_bump {
@@ -102,6 +119,14 @@ pub(super) fn animate(
     let old_lean = state.lean;
     state.lean += (target_lean - old_lean) * (1.0 - (-11.0 * dt).exp());
 
+    let target_steering = if restarting {
+        0.0
+    } else {
+        -f32::from(steering) * (9.0 - 5.0 * moving).to_radians()
+    };
+    let old_steering = state.steering_angle;
+    state.steering_angle += (target_steering - old_steering) * (1.0 - (-14.0 * dt).exp());
+
     let bump = state.bump_time.map_or(0.0, suspension_dip);
     state.bump_time = state.bump_time.and_then(|age| {
         let next = age + dt;
@@ -114,6 +139,10 @@ pub(super) fn animate(
             MotionPart::Body => {
                 pose.translation.y = -0.025 * bump;
                 pose.rotation = Quat::from_rotation_x(0.17 * bump);
+            }
+            MotionPart::Steering => {
+                let axis = Vec3::new(0.0, 0.65, 0.23).normalize();
+                pose.rotation = Quat::from_axis_angle(axis, state.steering_angle);
             }
             MotionPart::Wheel => pose.rotation = Quat::from_rotation_x(state.wheel_angle),
         }

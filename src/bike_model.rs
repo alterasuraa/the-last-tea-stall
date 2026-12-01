@@ -2,12 +2,18 @@ use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub(super) const WHEEL_RADIUS: f32 = 0.322;
+pub(super) const STEERING_PIVOT: Vec3 = Vec3::new(0.0, 0.99, -0.52);
+const FRONT_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, -0.75);
+const REAR_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, 0.68);
 
 pub(super) type ModelPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform);
+pub(super) type Wheel = (Vec3, Vec<ModelPart>);
 
 pub(super) struct ModelParts {
     pub(super) body: Vec<ModelPart>,
-    pub(super) wheels: Vec<(Vec3, Vec<ModelPart>)>,
+    pub(super) front_end: Vec<ModelPart>,
+    pub(super) front_wheel: Wheel,
+    pub(super) rear_wheel: Wheel,
 }
 
 pub(super) fn build(
@@ -49,12 +55,11 @@ pub(super) fn build(
     let at = |x, y, z, sx, sy, sz| Transform::from_xyz(x, y, z).with_scale(Vec3::new(sx, sy, sz));
     let wheel_rotation = Quat::from_rotation_z(FRAC_PI_2);
     let wheel_height = WHEEL_RADIUS;
-    let front_z = -0.75;
-    let rear_z = 0.68;
+    let front_z = FRONT_AXLE.z;
+    let rear_z = REAR_AXLE.z;
 
-    let mut wheels = Vec::with_capacity(2);
-    for z in [front_z, rear_z] {
-        let center = Vec3::new(0.0, wheel_height, z);
+    let [front_wheel, rear_wheel] = [FRONT_AXLE, REAR_AXLE].map(|center| {
+        let z = center.z;
         let mut wheel = Vec::new();
         let mut part =
             |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, mut pose: Transform| {
@@ -89,31 +94,38 @@ pub(super) fn build(
                 tube(center + offset * 0.052, center + offset * 0.227, 0.010),
             );
         }
-        wheels.push((center, wheel));
-    }
+        (center, wheel)
+    });
 
     let mut body = Vec::new();
+    let mut front_end = Vec::new();
     let mut part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, pose| {
         body.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
     };
+    let mut front_part =
+        |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, mut pose: Transform| {
+            pose.translation -= STEERING_PIVOT;
+            front_end.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+        };
 
     // Overlapping panels follow each wheel rather than using a flat mudguard.
     for (z, from, to) in [(front_z, -58.0_f32, 59.0_f32), (rear_z, -43.0, 81.0)] {
         for i in 0..11 {
             let angle = (from + (to - from) * i as f32 / 10.0).to_radians();
-            part(
-                &block,
-                &maroon,
-                at(
-                    0.0,
-                    wheel_height + 0.354 * angle.cos(),
-                    z + 0.354 * angle.sin(),
-                    0.179,
-                    0.025,
-                    0.090,
-                )
-                .with_rotation(Quat::from_rotation_x(angle)),
-            );
+            let pose = at(
+                0.0,
+                wheel_height + 0.354 * angle.cos(),
+                z + 0.354 * angle.sin(),
+                0.179,
+                0.025,
+                0.090,
+            )
+            .with_rotation(Quat::from_rotation_x(angle));
+            if z == front_z {
+                front_part(&block, &maroon, pose);
+            } else {
+                part(&block, &maroon, pose);
+            }
         }
     }
 
@@ -135,12 +147,12 @@ pub(super) fn build(
     // Twin rear shocks, fork legs and frame rails.
     for side in [-1.0, 1.0] {
         let x = side * 0.098;
-        part(
+        front_part(
             &rod,
             &metal,
             tube(
                 Vec3::new(x, 0.34, front_z),
-                Vec3::new(x, 0.99, -0.52),
+                STEERING_PIVOT + Vec3::X * x,
                 0.040,
             ),
         );
@@ -154,7 +166,7 @@ pub(super) fn build(
             &frame,
             tube(Vec3::new(x, 0.37, 0.45), Vec3::new(x, 0.86, -0.49), 0.046),
         );
-        part(
+        front_part(
             &rod,
             &metal,
             tube(
@@ -163,7 +175,7 @@ pub(super) fn build(
                 0.030,
             ),
         );
-        part(
+        front_part(
             &rod,
             &rubber,
             tube(
@@ -207,7 +219,12 @@ pub(super) fn build(
     part(&rounded, &tail, at(0.0, 0.603, 1.053, 0.087, 0.044, 0.027));
     part(&block, &metal, at(0.0, 0.495, 1.051, 0.126, 0.044, 0.008));
 
-    ModelParts { body, wheels }
+    ModelParts {
+        body,
+        front_end,
+        front_wheel,
+        rear_wheel,
+    }
 }
 
 fn tube(from: Vec3, to: Vec3, diameter: f32) -> Transform {
