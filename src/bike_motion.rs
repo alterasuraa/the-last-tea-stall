@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use super::{
     Bike,
-    bike_model::{ModelParts, STEERING_PIVOT, WHEEL_RADIUS, Wheel},
+    bike_model::{ModelParts, STEERING_PIVOT, WHEEL_RADIUS, Wheel, fork_angle},
 };
 
 const CHASE_OFFSET: Vec3 = Vec3::new(0.0, 2.8, 5.8);
@@ -77,7 +77,7 @@ pub(super) struct MotionState {
     last_bump: u32,
     bump_time: Option<f32>,
     camera_world: Option<Vec3>,
-    last_road_z: Option<f32>,
+    last_bike_position: Option<Vec3>,
     arrival_blend: f32,
     speed_effect: f32,
 }
@@ -87,7 +87,7 @@ pub(super) fn animate(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     arrival: Res<crate::stall::Arrival>,
-    bikes: Query<(&Bike, &Transform), Without<MotionPart>>,
+    bikes: Query<&Bike>,
     mut parts: Query<(&MotionPart, &mut Transform), (Without<Bike>, Without<ChaseCamera>)>,
     anchors: Query<&Transform, (Without<MotionPart>, Without<ChaseCamera>)>,
     mut cameras: Query<
@@ -96,7 +96,7 @@ pub(super) fn animate(
     >,
     mut state: Local<MotionState>,
 ) {
-    let (Ok((bike, road_pose)), Ok((camera_parent, mut camera, mut blur, mut projection))) =
+    let (Ok(bike), Ok((camera_parent, mut camera, mut blur, mut projection))) =
         (bikes.single(), cameras.single_mut())
     else {
         return;
@@ -128,9 +128,10 @@ pub(super) fn animate(
         state.last_bump = bike.bump_count;
     }
 
-    let z = road_pose.translation.z;
-    let traveled = state.last_road_z.map_or(0.0, |last| (last - z).max(0.0));
-    state.last_road_z = Some(z);
+    let traveled = state
+        .last_bike_position
+        .map_or(0.0, |last| last.distance(rig.translation));
+    state.last_bike_position = Some(rig.translation);
     state.wheel_angle =
         (state.wheel_angle - traveled / WHEEL_RADIUS).rem_euclid(std::f32::consts::TAU);
 
@@ -143,7 +144,7 @@ pub(super) fn animate(
     let target_steering = if restarting {
         0.0
     } else {
-        -f32::from(steering) * (9.0 - 5.0 * moving).to_radians()
+        fork_angle(bike.speed, f32::from(steering))
     };
     let old_steering = state.steering_angle;
     state.steering_angle += (target_steering - old_steering) * (1.0 - (-14.0 * dt).exp());

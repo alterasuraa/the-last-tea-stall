@@ -3,6 +3,23 @@ use bevy::{light::NotShadowCaster, prelude::*};
 use crate::{BikeRig, ROAD_END};
 
 const DROP_COUNT: usize = 200;
+const RAIN_SHADE_COUNT: usize = 32;
+pub(super) const HALOGEN_COLOR: Color = Color::srgb(1.0, 0.83, 0.60);
+
+pub(super) fn asphalt_material() -> StandardMaterial {
+    let mut material = StandardMaterial {
+        base_color: Color::srgb(0.12, 0.12, 0.13),
+        ..default()
+    };
+    asphalt_finish(&mut material, 0.0);
+    material
+}
+
+fn asphalt_finish(material: &mut StandardMaterial, wetness: f32) {
+    // Wetness changes the sheen under nearby lights. The asphalt has one base color.
+    material.perceptual_roughness = 0.82 - 0.19 * wetness;
+    material.reflectance = 0.13 + 0.035 * wetness;
+}
 
 #[derive(Resource, PartialEq)]
 pub(super) struct Weather {
@@ -69,18 +86,26 @@ pub(super) struct Drop {
     velocity: Vec3,
 }
 
+#[derive(Resource)]
+pub(super) struct RainShades([Handle<StandardMaterial>; RAIN_SHADE_COUNT]);
+
 pub(super) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let streak = meshes.add(Cuboid::new(0.012, 0.26, 0.012));
-    let color = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.79, 0.81, 0.83, 0.34),
-        emissive: LinearRgba::rgb(0.10, 0.11, 0.12),
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        ..default()
+    let ambient = Color::srgba(0.64, 0.65, 0.67, 0.045);
+    let beam = HALOGEN_COLOR.with_alpha(0.43);
+    // Share a palette across drops so lighting them only switches their material handle.
+    let shades = std::array::from_fn(|index| {
+        let strength = index as f32 / (RAIN_SHADE_COUNT - 1) as f32;
+        materials.add(StandardMaterial {
+            base_color: ambient.mix(&beam, strength),
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        })
     });
 
     for index in 0..DROP_COUNT {
@@ -90,12 +115,13 @@ pub(super) fn setup(
                 velocity: Vec3::ZERO,
             },
             Mesh3d(streak.clone()),
-            MeshMaterial3d(color.clone()),
+            MeshMaterial3d(shades[0].clone()),
             Transform::default(),
             Visibility::Hidden,
             NotShadowCaster,
         ));
     }
+    commands.insert_resource(RainShades(shades));
 }
 
 pub(super) fn render(
@@ -103,20 +129,21 @@ pub(super) fn render(
     weather: Res<Weather>,
     rig: Query<&Transform, (With<BikeRig>, Without<Drop>)>,
     headlight: Query<(&Transform, &SpotLight), (With<Headlight>, Without<Drop>)>,
-    asphalt: Query<&MeshMaterial3d<StandardMaterial>, With<Asphalt>>,
+    asphalt: Query<&MeshMaterial3d<StandardMaterial>, (With<Asphalt>, Without<Drop>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut drops: Query<(&mut Drop, &mut Transform, &mut Visibility)>,
+    shades: Res<RainShades>,
+    mut drops: Query<(
+        &mut Drop,
+        &mut Transform,
+        &mut Visibility,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
 ) {
     if weather.is_changed()
         && let Ok(asphalt) = asphalt.single()
         && let Some(mut material) = materials.get_mut(&asphalt.0)
     {
-        let wet = weather.wetness;
-        let gray = 0.20 - 0.050 * wet;
-        material.base_color = Color::srgb(gray, gray, gray + 0.02 - 0.01 * wet);
-        // Keep the grazing-angle highlight from washing out the road in the chase view.
-        material.perceptual_roughness = 0.50 + 0.13 * wet;
-        material.reflectance = 0.50 - 0.35 * wet;
+        asphalt_finish(&mut material, weather.wetness);
     }
 
     let (Ok(rig), Ok((headlight, light))) = (rig.single(), headlight.single()) else {
@@ -129,7 +156,7 @@ pub(super) fn render(
     let active_count = (weather.rain * DROP_COUNT as f32).round() as usize;
     let dt = time.delta_secs().min(0.05);
 
-    for (mut drop, mut pose, mut visibility) in &mut drops {
+    for (mut drop, mut pose, mut visibility, mut material) in &mut drops {
         if drop.index >= active_count {
             if drop.velocity != Vec3::ZERO {
                 drop.velocity = Vec3::ZERO;
@@ -156,14 +183,49 @@ pub(super) fn render(
         }
 
         let offset = inverse * (pose.translation - origin);
-        let depth = -offset.z;
-        let inside_beam = depth > 2.5
-            && depth < light.range
-            && offset.truncate().length_squared() < (depth * cone * 0.88).powi(2);
-        visibility.set_if_neq(if inside_beam {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+        let strength = beam_strength(offset, light);
+        let shade = (strength * (RAIN_SHADE_COUNT - 1) as f32).round() as usize;
+        material.set_if_neq(MeshMaterial3d(shades.0[shade].clone()));
+        visibility.set_if_neq(Visibility::Inherited);
+    }
+}
+
+fn beam_strength(offset: Vec3, light: &SpotLight) -> f32 {
+    let depth = -offset.z;
+    let distance = offset.length();
+    if light.intensity <= 0.0 || depth <= 2.5 || distance >= light.range {
+        return 0.0;
+    }
+    let angle = depth / distance;
+    let cone = ramp(angle, light.outer_angle.cos(), light.inner_angle.cos());
+    let near = ramp(depth, 2.5, 4.0);
+    let reach = (1.0 - (distance / light.range).powi(4)).powi(2);
+    cone * near * reach / (1.0 + (distance / 14.0).powi(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rain_lighting_follows_the_headlight_cone_and_fades_with_distance() {
+        let mut light = SpotLight {
+            intensity: 920_000.0,
+            inner_angle: 0.19,
+            outer_angle: 0.44,
+            range: 43.0,
+            ..default()
+        };
+        let near = Vec3::new(0.0, 0.0, -6.0);
+        let center = beam_strength(near, &light);
+        let edge = beam_strength(Vec3::new(2.0, 0.0, -6.0), &light);
+        let far = beam_strength(Vec3::new(0.0, 0.0, -20.0), &light);
+        assert!(center > edge && edge > 0.0);
+        assert!(center > far && far > 0.0);
+        for unlit in [Vec3::new(4.0, 0.0, -6.0), -near, Vec3::Z * -44.0] {
+            assert_eq!(beam_strength(unlit, &light), 0.0);
+        }
+        light.intensity = 0.0;
+        assert_eq!(beam_strength(near, &light), 0.0);
     }
 }

@@ -88,7 +88,11 @@ impl Scenery<'_, '_, '_> {
     }
 
     fn terrain(&mut self) {
-        let ground = self.surface(Color::srgb(0.075, 0.090, 0.074));
+        let ground = self.materials.add(StandardMaterial {
+            base_color: crate::NIGHT_COLOR,
+            unlit: true,
+            ..default()
+        });
         let water = self.materials.add(StandardMaterial {
             base_color: Color::srgb(0.075, 0.13, 0.16),
             emissive: LinearRgba::rgb(0.001, 0.003, 0.005),

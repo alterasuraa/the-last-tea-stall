@@ -114,6 +114,20 @@ pub(super) fn place(mut transform: Transform) -> Transform {
     transform
 }
 
+pub(super) fn advance(local: Vec3, travel: Vec3, drift: f32) -> Vec3 {
+    let (center, rotation) = frame(local.z);
+    let target = center + rotation * Vec3::new(local.x + drift, local.y, 0.0) + travel;
+    let mut z = local.z;
+    // Project the short world-space step onto the nearby stretch of road. A second
+    // pass corrects for the road's changing tangent and the bike's offset from center.
+    for _ in 0..2 {
+        let (center, rotation) = frame(z);
+        z += (target - center).dot(rotation * Vec3::Z);
+    }
+    let (center, rotation) = frame(z);
+    Vec3::new((target - center).dot(rotation * Vec3::X), local.y, z)
+}
+
 pub(super) fn pothole_z(mut distance: f32) -> f32 {
     for (index, bend) in BENDS.iter().enumerate() {
         if distance < bend.start - POTHOLE_BUFFER {

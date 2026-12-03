@@ -143,7 +143,7 @@ fn verges(start: f32, end: f32) -> Mesh {
             let a = row(index);
             let b = row(index + 1);
             let warm = Color::srgb(0.156, 0.095, 0.053);
-            let edge = Color::srgb(0.075, 0.090, 0.074);
+            let edge = crate::NIGHT_COLOR;
             for strip in 0..2 {
                 let [c0, c1] = if strip == 0 {
                     [warm, warm]

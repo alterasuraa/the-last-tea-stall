@@ -11,12 +11,16 @@ mod weather;
 use bevy::{post_process::motion_blur::MotionBlur, prelude::*};
 
 const ROAD_END: f32 = -3_800.0;
+const NIGHT_COLOR: Color = Color::srgb(0.027, 0.027, 0.027);
 const MAX_SPEED: f32 = 110.0 / ride_fx::KMH_PER_MPS;
 const BRAKE_RAMP_SECONDS: f32 = 0.18;
+const LEFT_EDGE: f32 = -3.5;
+const SHOULDER_SPEED: f32 = 1.5;
 
 #[derive(Component, Default)]
 struct Bike {
     speed: f32,
+    heading: f32,
     bump_count: u32,
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
@@ -27,7 +31,7 @@ struct BikeRig;
 
 fn main() {
     App::new()
-        .insert_resource(ClearColor(Color::srgb(0.025, 0.03, 0.05)))
+        .insert_resource(ClearColor(NIGHT_COLOR))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 mode: menu::window_mode(),
@@ -83,7 +87,7 @@ fn setup(
     commands.spawn((
         weather::Asphalt,
         Mesh3d(meshes.add(track::road_mesh(ROAD_END))),
-        MeshMaterial3d(materials.add(Color::srgb(0.20, 0.20, 0.22))),
+        MeshMaterial3d(materials.add(weather::asphalt_material())),
         Transform::default(),
     ));
 
@@ -120,15 +124,15 @@ fn setup(
             bike.spawn((
                 weather::Headlight,
                 SpotLight {
-                    color: Color::srgb(1.0, 0.88, 0.67),
-                    intensity: 160_000.0,
-                    range: 55.0,
-                    inner_angle: 0.23,
-                    outer_angle: 0.48,
+                    color: weather::HALOGEN_COLOR,
+                    intensity: 920_000.0,
+                    range: 43.0,
+                    inner_angle: 0.19,
+                    outer_angle: 0.44,
                     ..default()
                 },
                 Transform::from_xyz(0.0, 0.85, -0.90)
-                    .looking_at(Vec3::new(0.0, 0.0, -14.0), Vec3::Y),
+                    .looking_at(Vec3::new(0.0, 0.0, -9.5), Vec3::Y),
             ));
         });
 }
@@ -180,29 +184,33 @@ fn ride(
 
         let steering =
             i8::from(keys.pressed(KeyCode::KeyD)) - i8::from(keys.pressed(KeyCode::KeyA));
-        let lateral_speed = (bike.speed * 0.3).min(3.5) * weather.steering_grip();
-        let right_edge = stall::right_edge(pose.translation.z);
-        pose.translation.x = (pose.translation.x
-            + (f32::from(steering) * lateral_speed
-                + track::outward_drift(pose.translation.z, bike.speed, weather.wetness()))
-                * dt)
-            .clamp(-3.5, right_edge);
-
-        let old_z = pose.translation.z;
-        let new_z = (old_z - bike.speed * dt).max(ROAD_END);
+        let old_position = pose.translation;
+        let speed = bike.speed;
+        let (new_position, hit_edge) = steer(
+            old_position,
+            &mut bike.heading,
+            speed,
+            f32::from(steering),
+            &weather,
+            dt,
+        );
         for hazard in &potholes.0 {
-            if hazard.crosses(pose.translation.x, old_z, new_z) {
+            if hazard.crosses(old_position, new_position) {
                 bike.speed *= hazard.speed_retention();
                 bike.bump_count = bike.bump_count.wrapping_add(1);
                 sounds.play_bump(&mut commands);
             }
         }
 
-        pose.translation.z = new_z;
-        let next_weather = weather.at(new_z);
+        pose.translation = new_position;
+        let next_weather = weather.at(new_position.z);
         weather.set_if_neq(next_weather);
-        if new_z <= ROAD_END {
-            bike.speed = 0.0;
+        if hit_edge {
+            if new_position.z == ROAD_END || new_position.z == 0.0 {
+                bike.speed = 0.0;
+            } else {
+                bike.speed = bike.speed.min(SHOULDER_SPEED);
+            }
         }
 
         arrival.update(pose.translation, bike.speed, dt);
@@ -212,16 +220,153 @@ fn ride(
     }
 }
 
+fn steer(
+    position: Vec3,
+    heading: &mut f32,
+    speed: f32,
+    input: f32,
+    weather: &weather::Weather,
+    dt: f32,
+) -> (Vec3, bool) {
+    let distance = speed * dt;
+    if distance <= 0.0 {
+        return (position, false);
+    }
+
+    // The fork angle and wheelbase set the turning radius. The chassis only
+    // changes heading over the arc covered by the wheels.
+    let fork = bike_model::fork_angle(speed, input);
+    let curvature = fork.tan() / bike_model::WHEELBASE * weather.steering_grip();
+    let turn = curvature * distance;
+    let travel = Quat::from_rotation_y(*heading + turn * 0.5) * Vec3::NEG_Z * distance;
+    let drift = track::outward_drift(position.z, speed, weather.wetness());
+    let target = track::advance(position, travel, drift * dt);
+    let z = target.z.clamp(ROAD_END, 0.0);
+    let x = target.x.clamp(LEFT_EDGE, stall::right_edge(z));
+    let next = Vec3::new(x, position.y, z);
+    let hit_edge = x != target.x || z != target.z;
+    let rolled = if hit_edge {
+        let displacement = track::position(next) - track::position(position);
+        displacement.dot(travel / distance).clamp(0.0, distance)
+    } else {
+        distance
+    };
+    *heading = (*heading + curvature * rolled) % std::f32::consts::TAU;
+    (next, hit_edge)
+}
+
 fn braking_acceleration(pressure: &mut f32, dt: f32) -> f32 {
     *pressure = (*pressure + dt / BRAKE_RAMP_SECONDS).min(1.0);
     -2.0 - 9.0 * *pressure
 }
 
 fn follow_track(
-    bikes: Query<&Transform, With<Bike>>,
+    bikes: Query<(&Bike, &Transform)>,
     mut rigs: Query<&mut Transform, (With<BikeRig>, Without<Bike>)>,
 ) {
-    if let (Ok(bike), Ok(mut rig)) = (bikes.single(), rigs.single_mut()) {
-        *rig = track::place(*bike);
+    if let (Ok((bike, pose)), Ok(mut rig)) = (bikes.single(), rigs.single_mut()) {
+        rig.translation = track::position(pose.translation);
+        rig.rotation = Quat::from_rotation_y(bike.heading);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn road_heading(position: Vec3) -> f32 {
+        track::place(Transform::from_translation(position))
+            .rotation
+            .to_euler(EulerRot::YXZ)
+            .0
+    }
+
+    #[test]
+    fn stationary_steering_moves_the_fork_without_turning_the_bike() {
+        let dry = weather::Weather::default().at(0.0);
+        for position in [Vec3::new(-1.4, 0.0, 0.0), Vec3::new(LEFT_EDGE, 0.0, -500.0)] {
+            let original_heading = road_heading(position);
+            for input in [-1.0, 1.0] {
+                let mut heading = original_heading;
+                assert_ne!(bike_model::fork_angle(0.0, input), 0.0);
+                for _ in 0..100 {
+                    let (next, _) = steer(position, &mut heading, 0.0, input, &dry, 0.05);
+                    assert_eq!(next, position);
+                    assert_eq!(heading, original_heading);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn at_a_crawl_the_turn_scales_with_distance_rolled() {
+        let dry = weather::Weather::default().at(0.0);
+        let position = Vec3::new(0.0, 0.0, -50.0);
+        let mut slow_heading = 0.0;
+        let mut faster_heading = 0.0;
+        let (slow, _) = steer(position, &mut slow_heading, 0.2, 1.0, &dry, 0.05);
+        let (faster, _) = steer(position, &mut faster_heading, 0.4, 1.0, &dry, 0.05);
+        assert!(slow.z < position.z && faster.z < slow.z);
+        assert!(slow_heading < 0.0);
+        assert!((faster_heading - 2.0 * slow_heading).abs() < 0.000_01);
+    }
+
+    #[test]
+    fn coasting_straight_through_a_bend_reaches_the_outside_shoulder() {
+        let dry = weather::Weather::default().at(0.0);
+        for (start, expected_edge) in [(440.0, LEFT_EDGE), (880.0, 3.5)] {
+            let mut position = Vec3::new(0.0, 0.0, -start);
+            let original_heading = road_heading(position);
+            let mut heading = original_heading;
+            for _ in 0..120 {
+                let (next, hit_edge) = steer(position, &mut heading, 13.6, 0.0, &dry, 0.05);
+                position = next;
+                if hit_edge {
+                    break;
+                }
+            }
+            assert_eq!(heading, original_heading);
+            assert_eq!(position.x, expected_edge);
+            let (along_edge, hit_edge) =
+                steer(position, &mut heading, SHOULDER_SPEED, 0.0, &dry, 0.05);
+            assert!(hit_edge);
+            assert_eq!(along_edge.x, expected_edge);
+            assert!(along_edge.z < position.z);
+            assert_eq!(heading, original_heading);
+
+            let input = -expected_edge.signum();
+            for _ in 0..60 {
+                (position, _) = steer(position, &mut heading, SHOULDER_SPEED, input, &dry, 0.05);
+                if (position.x - expected_edge).abs() > 0.2 {
+                    break;
+                }
+            }
+            assert!((position.x - expected_edge).abs() > 0.2);
+        }
+    }
+
+    #[test]
+    fn manual_steering_can_follow_both_bend_directions() {
+        let dry = weather::Weather::default().at(0.0);
+        for (start, end) in [(440.0, 650.0), (880.0, 1120.0)] {
+            let mut position = Vec3::new(0.0, 0.0, -start);
+            let mut heading = road_heading(position);
+            for _ in 0..500 {
+                let target = road_heading(position) + position.x * 0.065;
+                let error = heading - target;
+                let input = if error.abs() > 0.012 {
+                    error.signum()
+                } else {
+                    0.0
+                };
+                let (next, hit_edge) = steer(position, &mut heading, 13.6, input, &dry, 0.05);
+                assert!(!hit_edge);
+                position = next;
+                if position.z <= -end {
+                    break;
+                }
+            }
+            assert!(position.z <= -end);
+        }
     }
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Raindrops brighten to soft amber inside the headlight beam and fade toward its edges.
+- Removed the blue cast from the unlit ground, made the warm headlight beam easier to see, and added soft pools of light under the roadside lamps.
+- Asphalt stays black in dry and wet weather, and the terrain behind the trees blends into the night.
+- Steering changes the bike's heading only while it rolls. Running wide slows it to walking pace so you can ride back off the shoulder.
 - Added avenues of broad roadside trees with branches arching over earthen verges.
 - Added a broken stretch of asphalt after the second bend, with a clean line on the left.
 - Added a coconut-lined opening, two shuttered shops, a blue-lit bus shelter, and a concrete bridge before the final run to the tea stall.

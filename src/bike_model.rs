@@ -5,6 +5,15 @@ pub(super) const WHEEL_RADIUS: f32 = 0.322;
 pub(super) const STEERING_PIVOT: Vec3 = Vec3::new(0.0, 0.99, -0.52);
 const FRONT_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, -0.75);
 const REAR_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, 0.68);
+pub(super) const WHEELBASE: f32 = REAR_AXLE.z - FRONT_AXLE.z;
+
+pub(super) fn fork_angle(speed: f32, steering: f32) -> f32 {
+    // The fork has a steering lock at low speed. Limit steering authority at
+    // speed so a full key press still makes a small, controllable correction.
+    let yaw_rate_limit = 0.55 / (1.0 + 0.09 * speed);
+    let speed_limit = (WHEELBASE * yaw_rate_limit).atan2(speed);
+    -steering * 26.0_f32.to_radians().min(speed_limit)
+}
 
 pub(super) type ModelPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform);
 pub(super) type Wheel = (Vec3, Vec<ModelPart>);

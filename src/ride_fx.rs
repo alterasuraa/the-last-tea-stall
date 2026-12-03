@@ -69,10 +69,16 @@ impl SurfaceHazard {
         )
     }
 
-    pub(super) fn crosses(&self, x: f32, old_z: f32, new_z: f32) -> bool {
-        if old_z <= self.center.y || new_z > self.center.y {
+    pub(super) fn crosses(&self, from: Vec3, to: Vec3) -> bool {
+        let moved = to.z - from.z;
+        if moved == 0.0 {
             return false;
         }
+        let fraction = (self.center.y - from.z) / moved;
+        if fraction <= 0.0 || fraction > 1.0 {
+            return false;
+        }
+        let x = from.x + fraction * (to.x - from.x);
         let offset = x - self.center.x;
         let (sin, cos) = self.yaw.sin_cos();
         let point = Vec2::new(offset * cos, offset * sin);
@@ -161,6 +167,13 @@ mod tests {
     #[test]
     fn broken_patch_leaves_a_clear_left_line_on_every_ride() {
         let start = super::super::track::broken_patch_z();
+        let crossing = |hazard: &SurfaceHazard, x| {
+            let from = Vec3::new(x, 0.0, start);
+            let to = Vec3::new(x, 0.0, start - 16.0);
+            let hit = hazard.crosses(from, to);
+            assert_eq!(hit, hazard.crosses(to, from));
+            hit
+        };
         for _ in 0..8 {
             let hazards = Potholes::default();
             let patch: Vec<_> = hazards
@@ -170,18 +183,10 @@ mod tests {
                 .collect();
             assert_eq!(patch.len(), 5);
             for x in [-3.0, -2.0, -1.4] {
-                assert!(
-                    patch
-                        .iter()
-                        .all(|hazard| !hazard.crosses(x, start, start - 16.0))
-                );
+                assert!(patch.iter().all(|hazard| !crossing(hazard, x)));
             }
             for x in [-0.1, 0.75, 2.0, 3.2] {
-                assert!(
-                    patch
-                        .iter()
-                        .any(|hazard| hazard.crosses(x, start, start - 16.0))
-                );
+                assert!(patch.iter().any(|hazard| crossing(hazard, x)));
             }
         }
     }
@@ -215,7 +220,7 @@ pub(super) fn setup(
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::WHITE,
             perceptual_roughness: 0.92,
-            reflectance: 0.22,
+            reflectance: 0.15,
             ..default()
         })),
         Transform::default(),
@@ -227,8 +232,18 @@ pub(super) fn setup(
         meshes.add(pothole_mesh(3.8)),
         meshes.add(pothole_mesh(5.2)),
     ];
-    let bump_surface = materials.add(Color::srgb(0.115, 0.110, 0.095));
-    let hole_surface = materials.add(Color::srgb(0.13, 0.13, 0.15));
+    let bump_surface = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.115, 0.110, 0.095),
+        perceptual_roughness: 0.90,
+        reflectance: 0.14,
+        ..default()
+    });
+    let hole_surface = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.13, 0.13, 0.15),
+        perceptual_roughness: 0.92,
+        reflectance: 0.10,
+        ..default()
+    });
 
     for (i, hazard) in potholes.0.iter().enumerate() {
         let surface = if hazard.profile == 0 {

@@ -64,15 +64,15 @@ pub(super) fn setup(
                 } else {
                     Color::srgb(1.0, 0.78, 0.49)
                 },
-                intensity: if grove { 3_200.0 } else { 5_000.0 },
-                range: 16.0,
-                inner_angle: 0.36,
-                outer_angle: 0.79,
+                intensity: if grove { 72_000.0 } else { 105_000.0 },
+                range: 13.0,
+                inner_angle: 0.29,
+                outer_angle: 0.74,
                 ..default()
             },
             Transform::from_translation(super::track::position(Vec3::new(head_x, 4.26, z)))
                 .looking_at(
-                    super::track::position(Vec3::new(side * 1.5, 0.0, z)),
+                    super::track::position(Vec3::new(side * 0.9, 0.0, z)),
                     Vec3::Z,
                 ),
         ));
