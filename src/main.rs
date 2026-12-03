@@ -1,5 +1,6 @@
 mod bike_model;
 mod bike_motion;
+mod landmarks;
 mod menu;
 mod ride_fx;
 mod roadside;
@@ -42,6 +43,7 @@ fn main() {
             (
                 setup,
                 roadside::setup,
+                landmarks::setup,
                 stall::setup,
                 ride_fx::setup,
                 weather::setup,

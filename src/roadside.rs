@@ -2,27 +2,13 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
-use super::{ROAD_END, track};
+use super::ROAD_END;
 
 pub(super) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let ground = materials.add(Color::srgb(0.075, 0.090, 0.074));
-    let road_samples = (0..=(-ROAD_END / 20.0).ceil() as usize)
-        .map(|i| track::position(Vec3::new(0.0, 0.0, -20.0 * i as f32)));
-    let (min, max) = road_samples.fold((Vec3::ZERO, Vec3::ZERO), |(min, max), position| {
-        (min.min(position), max.max(position))
-    });
-    let size = max - min;
-    let center = (min + max) * 0.5;
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(size.x + 360.0, 0.1, size.z + 240.0))),
-        MeshMaterial3d(ground),
-        Transform::from_xyz(center.x, -0.12, center.z),
-    ));
-
     let column = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     spawn_palms(&mut commands, &mut meshes, &mut materials);
 
@@ -34,14 +20,14 @@ pub(super) fn setup(
     });
 
     for (i, distance) in [
-        62.0, 144.0, 305.0, 515.0, 596.0, 765.0, 907.0, 1_035.0, 1_223.0, 1_415.0, 1_501.0,
-        1_654.0, 1_872.0, 2_029.0, 2_188.0, 2_381.0, 2_531.0, 2_805.0, 2_990.0, 3_204.0, 3_324.0,
-        3_519.0, 3_667.0, 3_748.0,
+        112.0, 305.0, 515.0, 596.0, 907.0, 1_035.0, 1_223.0, 1_415.0, 1_501.0, 1_872.0, 2_029.0,
+        2_188.0, 2_381.0, 2_531.0, 2_805.0, 2_990.0, 3_204.0, 3_324.0, 3_519.0, 3_667.0, 3_748.0,
     ]
     .into_iter()
     .enumerate()
     {
         let z = -distance;
+        let grove = distance < 440.0;
         let side = if i % 2 == 0 { -1.0 } else { 1.0 };
         let x = side * 5.6;
         let head_x = side * 4.25;
@@ -72,8 +58,12 @@ pub(super) fn setup(
 
         commands.spawn((
             SpotLight {
-                color: Color::srgb(1.0, 0.78, 0.49),
-                intensity: 5_000.0,
+                color: if grove {
+                    Color::srgb(0.67, 0.79, 1.0)
+                } else {
+                    Color::srgb(1.0, 0.78, 0.49)
+                },
+                intensity: if grove { 3_200.0 } else { 5_000.0 },
                 range: 16.0,
                 inner_angle: 0.36,
                 outer_angle: 0.79,
@@ -122,7 +112,7 @@ fn spawn_palms(
     ];
 
     let groves = [
-        460.0, 928.0, 1_385.0, 1_808.0, 2_263.0, 2_730.0, 3_222.0, 3_610.0,
+        58.0, 158.0, 260.0, 383.0, 928.0, 1_385.0, 1_808.0, 2_263.0, 2_730.0, 3_222.0, 3_610.0,
     ];
     let extra = groves
         .into_iter()

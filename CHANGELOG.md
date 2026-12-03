@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a coconut-lined opening, two shuttered shops, a blue-lit bus shelter, and a concrete bridge before the final run to the tea stall.
+
 - Rain starts before the bend, shows up in the headlight, and leaves a wet sheen under the village lamps.
 - Wet asphalt reduces steering grip. Carrying too much speed into the bend makes the bike run wider.
 - Parking at the tea stall lets the engine fall quiet as rain taps on the tin roof. The camera settles on a steaming glass of tea. Press R whenever you're ready for another ride.

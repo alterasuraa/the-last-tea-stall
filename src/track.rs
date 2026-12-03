@@ -3,6 +3,9 @@ use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
 const POTHOLE_BUFFER: f32 = 8.0;
+pub(super) const BRIDGE_CENTER: f32 = 3_442.0;
+pub(super) const BRIDGE_HALF_LENGTH: f32 = 20.0;
+const BRIDGE_CLEARANCE: f32 = BRIDGE_HALF_LENGTH + 4.0;
 
 struct Bend {
     start: f32,
@@ -58,7 +61,8 @@ pub(super) fn pothole_gap() -> f32 {
     BENDS
         .iter()
         .map(|bend| bend.length + 2.0 * POTHOLE_BUFFER)
-        .sum()
+        .sum::<f32>()
+        + 2.0 * BRIDGE_CLEARANCE
 }
 
 fn frame(z: f32) -> (Vec3, Quat) {
@@ -113,6 +117,9 @@ pub(super) fn pothole_z(mut distance: f32) -> f32 {
             break;
         }
         distance += bend.length + 2.0 * POTHOLE_BUFFER;
+    }
+    if distance >= BRIDGE_CENTER - BRIDGE_CLEARANCE {
+        distance += 2.0 * BRIDGE_CLEARANCE;
     }
     -distance
 }
