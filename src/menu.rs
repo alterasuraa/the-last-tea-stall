@@ -169,7 +169,7 @@ pub(super) fn setup(mut commands: Commands) {
 
                 if screen == Screen::Title {
                     root.spawn((
-                        Text::new("W / S  Throttle and brake    A / D  Steer    C  Camera    Esc  Pause"),
+                        Text::new("W / S  Throttle and brake    A / D  Steer    Q / E  Indicators    C  Camera    Esc  Pause"),
                         TextColor(Color::srgb(0.81, 0.76, 0.69)),
                     ));
                 }

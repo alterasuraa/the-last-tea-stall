@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
+use bevy::math::VectorSpace;
 
 pub(super) const WHEEL_RADIUS: f32 = 0.322;
 pub(super) const STEERING_PIVOT: Vec3 = Vec3::new(0.0, 0.99, -0.52);
@@ -17,15 +18,69 @@ pub(super) fn fork_angle(speed: f32, steering: f32) -> f32 {
     -steering * 26.0_f32.to_radians().min(speed_limit)
 }
 
+pub(super) const SPEEDO_START_ANGLE: f32 = 2.25;
+pub(super) const SPEEDO_SWEEP: f32 = 4.50;
+pub(super) const SPEEDO_MAX_KMH: f32 = 160.0;
+
+pub(super) fn tail_lamp_colors(braking: bool) -> (Color, LinearRgba) {
+    if braking {
+        (
+            Color::srgb(0.95, 0.06, 0.025),
+            LinearRgba::rgb(9.5, 0.28, 0.06),
+        )
+    } else {
+        (
+            Color::srgb(0.68, 0.03, 0.015),
+            LinearRgba::rgb(1.1, 0.04, 0.012),
+        )
+    }
+}
+
+pub(super) fn indicator_colors(lit: bool) -> (Color, LinearRgba) {
+    if lit {
+        (
+            Color::srgb(0.95, 0.42, 0.02),
+            LinearRgba::rgb(7.5, 2.2, 0.06),
+        )
+    } else {
+        (Color::srgb(0.62, 0.24, 0.015), LinearRgba::ZERO)
+    }
+}
+
+pub(super) fn telltale_colors(lit: bool) -> (Color, LinearRgba) {
+    if lit {
+        (
+            Color::srgb(0.96, 0.56, 0.06),
+            LinearRgba::rgb(2.4, 0.95, 0.06),
+        )
+    } else {
+        (
+            Color::srgb(0.32, 0.19, 0.04),
+            LinearRgba::rgb(0.015, 0.008, 0.002),
+        )
+    }
+}
+
 pub(super) type ModelPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform);
 pub(super) type Wheel = (Vec3, Vec<ModelPart>);
+pub(super) type OdometerSegmentPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform, usize, u8);
+
+#[derive(Resource)]
+pub(super) struct LampMaterials {
+    pub(super) tail_lamp: Handle<StandardMaterial>,
+    pub(super) left_indicator: Handle<StandardMaterial>,
+    pub(super) right_indicator: Handle<StandardMaterial>,
+    pub(super) telltale_indicator: Handle<StandardMaterial>,
+}
 
 pub(super) struct ModelParts {
     pub(super) body: Vec<ModelPart>,
     pub(super) front_end: Vec<ModelPart>,
     pub(super) speedo_needle: Vec<ModelPart>,
+    pub(super) odometer_segments: Vec<OdometerSegmentPart>,
     pub(super) front_wheel: Wheel,
     pub(super) rear_wheel: Wheel,
+    pub(super) lamps: LampMaterials,
 }
 
 pub(super) fn build(
@@ -38,6 +93,8 @@ pub(super) fn build(
     let tire = meshes.add(Torus::new(0.224, WHEEL_RADIUS));
     let rim = meshes.add(Torus::new(0.215, 0.244));
     let speedo_bezel = meshes.add(Torus::new(0.049, 0.057));
+    let speedo_inner_ring = meshes.add(Torus::new(0.0475, 0.0505));
+    let indicator_rib = meshes.add(Torus::new(0.019, 0.022));
 
     let maroon = materials.add(StandardMaterial {
         base_color: Color::srgb(0.46, 0.045, 0.10),
@@ -71,37 +128,76 @@ pub(super) fn build(
         perceptual_roughness: 0.18,
         ..default()
     });
-    let tail = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.82, 0.024, 0.014),
-        emissive: LinearRgba::rgb(2.3, 0.055, 0.017),
+    let (tail_base, tail_emissive) = tail_lamp_colors(false);
+    let tail_lamp = materials.add(StandardMaterial {
+        base_color: tail_base,
+        emissive: tail_emissive,
+        perceptual_roughness: 0.25,
         ..default()
     });
+    let (ind_base, ind_emissive) = indicator_colors(false);
+    let left_indicator = materials.add(StandardMaterial {
+        base_color: ind_base,
+        emissive: ind_emissive,
+        perceptual_roughness: 0.28,
+        ..default()
+    });
+    let right_indicator = materials.add(StandardMaterial {
+        base_color: ind_base,
+        emissive: ind_emissive,
+        perceptual_roughness: 0.28,
+        ..default()
+    });
+    let (tt_base, tt_emissive) = telltale_colors(false);
+    let telltale_indicator = materials.add(StandardMaterial {
+        base_color: tt_base,
+        emissive: tt_emissive,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let switch_red = materials.add(Color::srgb(0.68, 0.12, 0.08));
     let lens = materials.add(StandardMaterial {
         base_color: Color::srgb(0.92, 0.80, 0.60),
         emissive: LinearRgba::rgb(0.90, 0.56, 0.24),
         ..default()
     });
     let dial = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.21, 0.17, 0.11),
-        emissive: LinearRgba::rgb(0.22, 0.13, 0.045),
+        base_color: Color::srgb(0.84, 0.80, 0.71),
+        emissive: LinearRgba::rgb(0.16, 0.115, 0.055),
         perceptual_roughness: 0.78,
         ..default()
     });
     let dial_ink = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.07, 0.06, 0.05),
+        base_color: Color::srgb(0.10, 0.10, 0.10),
         perceptual_roughness: 0.85,
         ..default()
     });
+    let odo_window = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.06, 0.06, 0.065),
+        perceptual_roughness: 0.80,
+        ..default()
+    });
+    let odo_digit = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.90, 0.86),
+        emissive: LinearRgba::rgb(0.24, 0.20, 0.13),
+        perceptual_roughness: 0.7,
+        ..default()
+    });
+    let highbeam_blue = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.09, 0.23, 0.48),
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let neutral_green = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.09, 0.38, 0.16),
+        perceptual_roughness: 0.45,
+        ..default()
+    });
     let glass = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.92, 0.90, 0.85, 0.12),
+        base_color: Color::srgba(0.92, 0.90, 0.85, 0.10),
         perceptual_roughness: 0.12,
         reflectance: 0.85,
         alpha_mode: AlphaMode::Blend,
-        ..default()
-    });
-    let needle_paint = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.26, 0.12),
-        emissive: LinearRgba::rgb(0.55, 0.12, 0.04),
         ..default()
     });
 
@@ -322,7 +418,7 @@ pub(super) fn build(
         );
         front_part(
             &block,
-            if side < 0.0 { &chrome } else { &tail },
+            if side < 0.0 { &chrome } else { &switch_red },
             at(side * 0.278, 1.119, -0.353, 0.010, 0.010, 0.006),
         );
 
@@ -387,44 +483,130 @@ pub(super) fn build(
         &lens,
         at(0.0, 0.985, -0.687, 0.197, 0.018, 0.197).with_rotation(forward_lens),
     );
+    // Rear fender bracket, rectangular tail/brake lamp with rounded corners, and number plate.
     part(&block, &frame, at(0.0, 0.557, 1.01, 0.19, 0.17, 0.068));
-    part(&rounded, &tail, at(0.0, 0.603, 1.053, 0.087, 0.044, 0.027));
+    part(&block, &frame, at(0.0, 0.598, 1.036, 0.092, 0.050, 0.030));
+    for cx in [-0.041_f32, 0.041] {
+        for cy in [0.578_f32, 0.618] {
+            part(
+                &rounded,
+                &frame,
+                at(cx, cy, 1.038, 0.008, 0.008, 0.014),
+            );
+        }
+    }
+    part(&block, &chrome, at(0.0, 0.598, 1.050, 0.094, 0.052, 0.006));
+    part(&block, &tail_lamp, at(0.0, 0.598, 1.056, 0.080, 0.040, 0.012));
+    part(&rounded, &tail_lamp, at(0.0, 0.598, 1.058, 0.038, 0.019, 0.009));
     part(&block, &metal, at(0.0, 0.495, 1.051, 0.126, 0.044, 0.008));
 
-    // Analogue speedometer mounted above the steering head, tilted toward the rider.
+    // Four classic round amber turn indicators (front near headlamp, rear near tail lamp).
+    let mut spawn_indicator = |is_front: bool, side: f32, mat: &Handle<StandardMaterial>| {
+        let (stalk_inner, head_center, dir) = if is_front {
+            (
+                Vec3::new(side * 0.115, 0.960, -0.595),
+                Vec3::new(side * 0.205, 0.960, -0.595),
+                -1.0_f32,
+            )
+        } else {
+            (
+                Vec3::new(side * 0.095, 0.598, 1.012),
+                Vec3::new(side * 0.185, 0.598, 1.012),
+                1.0_f32,
+            )
+        };
+        let mut emit = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, mut pose: Transform| {
+            if is_front {
+                pose.translation -= STEERING_PIVOT;
+                front_end.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+            } else {
+                body.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+            }
+        };
+        emit(&rod, &frame, tube(stalk_inner, head_center, 0.016));
+        emit(
+            &rod,
+            &frame,
+            Transform::from_translation(head_center + Vec3::Z * (dir * 0.006))
+                .with_rotation(forward_lens)
+                .with_scale(Vec3::new(0.048, 0.042, 0.048)),
+        );
+        emit(
+            &rounded,
+            &frame,
+            Transform::from_translation(head_center - Vec3::Z * (dir * 0.014))
+                .with_scale(Vec3::new(0.023, 0.023, 0.018)),
+        );
+        emit(
+            &indicator_rib,
+            &chrome,
+            Transform::from_translation(head_center + Vec3::Z * (dir * 0.026))
+                .with_rotation(forward_lens),
+        );
+        emit(
+            &rounded,
+            mat,
+            Transform::from_translation(head_center + Vec3::Z * (dir * 0.030))
+                .with_scale(Vec3::new(0.022, 0.022, 0.018)),
+        );
+        emit(
+            &indicator_rib,
+            mat,
+            Transform::from_translation(head_center + Vec3::Z * (dir * 0.038))
+                .with_rotation(forward_lens)
+                .with_scale(Vec3::splat(0.84)),
+        );
+    };
+    spawn_indicator(true, -1.0, &left_indicator);
+    spawn_indicator(true, 1.0, &right_indicator);
+    spawn_indicator(false, -1.0, &left_indicator);
+    spawn_indicator(false, 1.0, &right_indicator);
+
+    // Vintage Royal Enfield Bullet analogue speedometer (0-160 km/h, odometer, 3 telltales).
     let speedo_tilt = Quat::from_rotation_x(SPEEDO_TILT);
     let mut speedo_part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, local: Transform| {
         let mut pose = Transform::from_translation(SPEEDO_PIVOT).with_rotation(speedo_tilt) * local;
         pose.translation -= STEERING_PIVOT;
         front_end.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
     };
-    speedo_part(&rod, &frame, at(0.0, -0.004, 0.0, 0.106, 0.030, 0.106));
+    speedo_part(&rod, &frame, at(0.0, -0.004, 0.0, 0.108, 0.030, 0.108));
     speedo_part(&speedo_bezel, &chrome, Transform::from_xyz(0.0, 0.013, 0.0));
-    speedo_part(&rod, &dial, at(0.0, 0.011, 0.0, 0.098, 0.004, 0.098));
+    speedo_part(&speedo_inner_ring, &frame, Transform::from_xyz(0.0, 0.0138, 0.0));
+    speedo_part(&rod, &dial, at(0.0, 0.011, 0.0, 0.096, 0.004, 0.096));
 
-    // Major (0..120 by 20) and intermediate (10..110 by 20) tick marks.
-    for step in 0..=12 {
-        let angle = 2.2 - step as f32 / 12.0 * 4.4;
+    // Segmented outer speed scale + major (0..160 by 20) and intermediate (10..150) tick marks.
+    for step in 0..=16 {
+        let angle = SPEEDO_START_ANGLE - step as f32 / 16.0 * SPEEDO_SWEEP;
         let major = step % 2 == 0;
         let (width, length, radial) = if major {
-            (0.0022, 0.0085, -0.039)
+            (0.0020, 0.0075, -0.0405)
         } else {
-            (0.0013, 0.0052, -0.0405)
+            (0.0012, 0.0045, -0.0418)
         };
         let tick_pose = Transform::from_rotation(Quat::from_rotation_y(angle))
-            * at(0.0, 0.0134, radial, width, 0.0012, length);
+            * at(0.0, 0.0133, radial, width, 0.0010, length);
         speedo_part(&block, &dial_ink, tick_pose);
+
+        if step < 16 {
+            let mid_angle = SPEEDO_START_ANGLE - (step as f32 + 0.5) / 16.0 * SPEEDO_SWEEP;
+            let arc_pose = Transform::from_rotation(Quat::from_rotation_y(mid_angle))
+                * at(0.0, 0.0132, -0.0442, 0.0085, 0.0008, 0.0012);
+            speedo_part(&block, &dial_ink, arc_pose);
+        }
     }
 
-    // Readable numeric markings (0, 20, 40, 60, 80, 100, 120) inside the major ticks.
-    for (step, label) in ["0", "20", "40", "60", "80", "100", "120"].into_iter().enumerate() {
-        let angle = 2.2 - step as f32 / 6.0 * 4.4;
-        let center = Quat::from_rotation_y(angle) * Vec3::new(0.0, 0.0136, -0.0265);
-        let spacing = 0.0046;
+    // Numeric markings (0, 20, 40, 60, 80, 100, 120, 140, 160).
+    for (step, label) in ["0", "20", "40", "60", "80", "100", "120", "140", "160"]
+        .into_iter()
+        .enumerate()
+    {
+        let angle = SPEEDO_START_ANGLE - step as f32 / 8.0 * SPEEDO_SWEEP;
+        let center = Quat::from_rotation_y(angle) * Vec3::new(0.0, 0.0135, -0.0295);
+        let spacing = 0.0038;
         let start_x = -0.5 * (label.len() as f32 - 1.0) * spacing;
         for (i, ch) in label.bytes().enumerate() {
             let x = center.x + start_x + i as f32 * spacing;
-            for seg in digit_segments(ch - b'0') {
+            for seg in digit_segments(ch - b'0', 0.0011, 0.0019, 0.00072) {
                 speedo_part(
                     &block,
                     &dial_ink,
@@ -433,7 +615,7 @@ pub(super) fn build(
                         center.y,
                         center.z + seg.offset.y,
                         seg.size.x,
-                        0.0010,
+                        0.0009,
                         seg.size.y,
                     ),
                 );
@@ -441,29 +623,86 @@ pub(super) fn build(
         }
     }
 
-    // Instrument glass cover over the dial and needle.
-    speedo_part(&rod, &glass, at(0.0, 0.0195, 0.0, 0.100, 0.0014, 0.100));
+    // Mechanical odometer window in the upper-middle dial (000.0 km).
+    speedo_part(&block, &frame, at(0.0, 0.0132, -0.0135, 0.029, 0.0012, 0.0085));
+    speedo_part(&block, &odo_window, at(0.0, 0.0135, -0.0135, 0.026, 0.0012, 0.0066));
+    speedo_part(&block, &odo_digit, at(0.0053, 0.0143, -0.0114, 0.0009, 0.0008, 0.0009));
+
+    let mut odometer_segments = Vec::new();
+    let odo_x = [-0.0088_f32, -0.0032, 0.0024, 0.0086];
+    for (place, x) in odo_x.into_iter().enumerate() {
+        for (bit, seg) in digit_segments_with_bits(8, 0.0013, 0.0021, 0.00075) {
+            odometer_segments.push((
+                Mesh3d(block.clone()),
+                MeshMaterial3d(odo_digit.clone()),
+                at(x + seg.offset.x, 0.0143, -0.0135 + seg.offset.y, seg.size.x, 0.0008, seg.size.y),
+                place,
+                bit,
+            ));
+        }
+    }
+
+    // Three bottom warning lamps: left blue headlamp, centre green N, right amber turn telltale.
+    for (x, mat) in [
+        (-0.0165_f32, &highbeam_blue),
+        (0.0, &neutral_green),
+        (0.0165, &telltale_indicator),
+    ] {
+        speedo_part(&rod, &frame, at(x, 0.0132, 0.0215, 0.0112, 0.0012, 0.0112));
+        speedo_part(&rod, mat, at(x, 0.0136, 0.0215, 0.0088, 0.0012, 0.0088));
+    }
+    // Left blue headlamp symbol.
+    speedo_part(&block, &dial, at(-0.0155, 0.0143, 0.0215, 0.0026, 0.0006, 0.0032));
+    speedo_part(&block, &dial, at(-0.0185, 0.0143, 0.0205, 0.0020, 0.0006, 0.0006));
+    speedo_part(&block, &dial, at(-0.0185, 0.0143, 0.0225, 0.0020, 0.0006, 0.0006));
+    // Centre green N symbol.
+    speedo_part(&block, &dial, at(-0.0014, 0.0143, 0.0215, 0.0007, 0.0006, 0.0042));
+    speedo_part(&block, &dial, at(0.0014, 0.0143, 0.0215, 0.0007, 0.0006, 0.0042));
+    speedo_part(
+        &block,
+        &dial,
+        at(0.0, 0.0143, 0.0215, 0.0007, 0.0006, 0.0046)
+            .with_rotation(Quat::from_rotation_y(0.58)),
+    );
+    // Right amber opposing arrow symbol (< >).
+    for dir in [-1.0_f32, 1.0] {
+        speedo_part(
+            &block,
+            &dial_ink,
+            at(0.0165 + dir * 0.0019, 0.0143, 0.0207, 0.0024, 0.0006, 0.0007)
+                .with_rotation(Quat::from_rotation_y(dir * 0.55)),
+        );
+        speedo_part(
+            &block,
+            &dial_ink,
+            at(0.0165 + dir * 0.0019, 0.0143, 0.0223, 0.0024, 0.0006, 0.0007)
+                .with_rotation(Quat::from_rotation_y(-dir * 0.55)),
+        );
+    }
+
+    // Instrument glass cover over the dial, odometer, and needle.
+    speedo_part(&rod, &glass, at(0.0, 0.0195, 0.0, 0.098, 0.0014, 0.098));
 
     let speedo_needle = vec![
         (
             Mesh3d(block.clone()),
-            MeshMaterial3d(needle_paint.clone()),
-            at(0.0, 0.0156, -0.017, 0.0020, 0.0012, 0.036),
+            MeshMaterial3d(dial_ink.clone()),
+            at(0.0, 0.0156, -0.0175, 0.0018, 0.0012, 0.037),
         ),
         (
             Mesh3d(block),
-            MeshMaterial3d(needle_paint),
-            at(0.0, 0.0156, 0.005, 0.0030, 0.0012, 0.010),
+            MeshMaterial3d(dial_ink),
+            at(0.0, 0.0156, 0.0055, 0.0032, 0.0012, 0.011),
         ),
         (
             Mesh3d(rod.clone()),
             MeshMaterial3d(frame),
-            at(0.0, 0.0160, 0.0, 0.011, 0.0035, 0.011),
+            at(0.0, 0.0160, 0.0, 0.013, 0.0035, 0.013),
         ),
         (
             Mesh3d(rod),
             MeshMaterial3d(chrome),
-            at(0.0, 0.0174, 0.0, 0.0055, 0.0020, 0.0055),
+            at(0.0, 0.0176, 0.0, 0.0055, 0.0020, 0.0055),
         ),
     ];
 
@@ -471,8 +710,15 @@ pub(super) fn build(
         body,
         front_end,
         speedo_needle,
+        odometer_segments,
         front_wheel,
         rear_wheel,
+        lamps: LampMaterials {
+            tail_lamp,
+            left_indicator,
+            right_indicator,
+            telltale_indicator,
+        },
     }
 }
 
@@ -488,7 +734,7 @@ struct Segment {
     size: Vec2,
 }
 
-fn digit_segments(digit: u8) -> Vec<Segment> {
+pub(super) fn digit_mask(digit: u8) -> u8 {
     // 7-segment bitmask: bit 0=top, 1=upper-right, 2=lower-right, 3=bottom,
     // 4=lower-left, 5=upper-left, 6=middle.
     const MASKS: [u8; 10] = [
@@ -503,10 +749,18 @@ fn digit_segments(digit: u8) -> Vec<Segment> {
         0b1111111, // 8
         0b1101111, // 9
     ];
-    let mask = MASKS.get(digit as usize).copied().unwrap_or(0);
-    let w = 0.0014;
-    let h = 0.0024;
-    let t = 0.00085;
+    MASKS.get(digit as usize).copied().unwrap_or(0)
+}
+
+fn digit_segments(digit: u8, w: f32, h: f32, t: f32) -> Vec<Segment> {
+    digit_segments_with_bits(digit, w, h, t)
+        .into_iter()
+        .map(|(_, seg)| seg)
+        .collect()
+}
+
+fn digit_segments_with_bits(digit: u8, w: f32, h: f32, t: f32) -> Vec<(u8, Segment)> {
+    let mask = digit_mask(digit);
     let mut segments = Vec::new();
     let specs = [
         (0, Vec2::new(0.0, -h), Vec2::new(w * 2.0 + t, t)),
@@ -519,7 +773,7 @@ fn digit_segments(digit: u8) -> Vec<Segment> {
     ];
     for (bit, offset, size) in specs {
         if mask & (1 << bit) != 0 {
-            segments.push(Segment { offset, size });
+            segments.push((bit, Segment { offset, size }));
         }
     }
     segments

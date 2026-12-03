@@ -8,7 +8,9 @@ use bevy::prelude::*;
 use super::{
     Bike,
     bike_model::{
-        ModelParts, SPEEDO_PIVOT, SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, fork_angle,
+        LampMaterials, ModelParts, SPEEDO_MAX_KMH, SPEEDO_PIVOT, SPEEDO_START_ANGLE, SPEEDO_SWEEP,
+        SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, digit_mask, fork_angle, indicator_colors,
+        tail_lamp_colors, telltale_colors,
     },
 };
 
@@ -20,6 +22,7 @@ const TANK_FOV: f32 = 54.0;
 const RIDING_FOCUS_DISTANCE: f32 = 8.0;
 const RIDING_APERTURE: f32 = 0.70;
 const BUMP_DURATION: f32 = 0.48;
+const INDICATOR_PERIOD: f32 = 60.0 / 90.0;
 
 #[derive(Component)]
 pub(super) enum MotionPart {
@@ -28,6 +31,24 @@ pub(super) enum MotionPart {
     Steering,
     SpeedoNeedle,
     Wheel,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum IndicatorSide {
+    Left,
+    Right,
+}
+
+#[derive(Component)]
+pub(super) struct TailLight;
+
+#[derive(Component)]
+pub(super) struct IndicatorLight(IndicatorSide);
+
+#[derive(Component)]
+pub(super) struct OdometerSegment {
+    place: usize,
+    bit: u8,
 }
 
 #[derive(Component)]
@@ -44,7 +65,8 @@ pub(super) fn chase_focus() -> DepthOfField {
     }
 }
 
-pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) {
+pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) -> LampMaterials {
+    let lamps = model.lamps;
     bike.spawn((
         MotionPart::Lean,
         Transform::default(),
@@ -60,6 +82,31 @@ pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) {
             for part in model.body {
                 body.spawn(part);
             }
+            body.spawn((
+                TailLight,
+                PointLight {
+                    color: Color::srgb(1.0, 0.08, 0.03),
+                    intensity: 35.0,
+                    range: 4.5,
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 0.59, 1.12),
+            ));
+            for (side, x) in [
+                (IndicatorSide::Left, -0.185_f32),
+                (IndicatorSide::Right, 0.185_f32),
+            ] {
+                body.spawn((
+                    IndicatorLight(side),
+                    PointLight {
+                        color: Color::srgb(1.0, 0.44, 0.02),
+                        intensity: 0.0,
+                        range: 3.0,
+                        ..default()
+                    },
+                    Transform::from_xyz(x, 0.598, 1.07),
+                ));
+            }
         });
 
         lean.spawn((
@@ -71,11 +118,12 @@ pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) {
             for part in model.front_end {
                 steering.spawn(part);
             }
+            let speedo_origin = Transform::from_translation(SPEEDO_PIVOT - STEERING_PIVOT)
+                .with_rotation(Quat::from_rotation_x(SPEEDO_TILT));
             steering
                 .spawn((
                     MotionPart::SpeedoNeedle,
-                    Transform::from_translation(SPEEDO_PIVOT - STEERING_PIVOT)
-                        .with_rotation(Quat::from_rotation_x(SPEEDO_TILT)),
+                    speedo_origin,
                     Visibility::default(),
                 ))
                 .with_children(|needle| {
@@ -83,10 +131,41 @@ pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) {
                         needle.spawn(part);
                     }
                 });
+            steering
+                .spawn((speedo_origin, Visibility::default()))
+                .with_children(|odo| {
+                    for (mesh, material, pose, place, bit) in model.odometer_segments {
+                        odo.spawn((
+                            OdometerSegment { place, bit },
+                            mesh,
+                            material,
+                            pose,
+                            Visibility::Hidden,
+                        ));
+                    }
+                });
+            for (side, x) in [
+                (IndicatorSide::Left, -0.205_f32),
+                (IndicatorSide::Right, 0.205_f32),
+            ] {
+                steering.spawn((
+                    IndicatorLight(side),
+                    PointLight {
+                        color: Color::srgb(1.0, 0.44, 0.02),
+                        intensity: 0.0,
+                        range: 3.0,
+                        ..default()
+                    },
+                    Transform::from_translation(
+                        Vec3::new(x, 0.960, -0.65) - STEERING_PIVOT,
+                    ),
+                ));
+            }
             spawn_wheel(steering, model.front_wheel, STEERING_PIVOT);
         });
         spawn_wheel(lean, model.rear_wheel, Vec3::ZERO);
     });
+    lamps
 }
 
 fn spawn_wheel(parent: &mut ChildSpawnerCommands, (center, parts): Wheel, origin: Vec3) {
@@ -116,6 +195,11 @@ pub(super) struct MotionState {
     speed_effect: f32,
     tank_camera: bool,
     tank_blend: f32,
+    indicator: Option<IndicatorSide>,
+    indicator_timer: f32,
+    last_braking: Option<bool>,
+    last_indicator_lit: Option<(Option<IndicatorSide>, bool)>,
+    last_odometer_tenths: Option<u32>,
 }
 
 impl Default for MotionState {
@@ -124,7 +208,7 @@ impl Default for MotionState {
             wheel_angle: 0.0,
             lean: 0.0,
             steering_angle: 0.0,
-            needle_angle: 2.2,
+            needle_angle: SPEEDO_START_ANGLE,
             last_bump: 0,
             bump_time: None,
             camera_world: None,
@@ -133,6 +217,11 @@ impl Default for MotionState {
             speed_effect: 0.0,
             tank_camera: false,
             tank_blend: 0.0,
+            indicator: None,
+            indicator_timer: 0.0,
+            last_braking: None,
+            last_indicator_lit: None,
+            last_odometer_tenths: None,
         }
     }
 }
@@ -142,6 +231,8 @@ pub(super) fn animate(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     arrival: Res<crate::stall::Arrival>,
+    lamps: Res<LampMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     bikes: Query<&Bike>,
     mut parts: Query<(&MotionPart, &mut Transform), (Without<Bike>, Without<ChaseCamera>)>,
     anchors: Query<&Transform, (Without<MotionPart>, Without<ChaseCamera>)>,
@@ -155,6 +246,9 @@ pub(super) fn animate(
         ),
         (With<ChaseCamera>, Without<Bike>),
     >,
+    mut tail_lights: Query<&mut PointLight, (With<TailLight>, Without<IndicatorLight>)>,
+    mut indicator_lights: Query<(&IndicatorLight, &mut PointLight), Without<TailLight>>,
+    mut odometer: Query<(&OdometerSegment, &mut Visibility)>,
     mut state: Local<MotionState>,
 ) {
     let (Ok(bike), Ok((camera_parent, mut camera, mut blur, mut projection, mut focus))) =
@@ -179,12 +273,99 @@ pub(super) fn animate(
     if keys.just_pressed(KeyCode::KeyC) && !arrival.finished {
         state.tank_camera = !state.tank_camera;
     }
+    if !arrival.finished {
+        if keys.just_pressed(KeyCode::KeyQ) {
+            state.indicator = if state.indicator == Some(IndicatorSide::Left) {
+                None
+            } else {
+                Some(IndicatorSide::Left)
+            };
+            state.indicator_timer = 0.0;
+        } else if keys.just_pressed(KeyCode::KeyE) {
+            state.indicator = if state.indicator == Some(IndicatorSide::Right) {
+                None
+            } else {
+                Some(IndicatorSide::Right)
+            };
+            state.indicator_timer = 0.0;
+        }
+    }
+    if state.indicator.is_some() {
+        state.indicator_timer = (state.indicator_timer + dt) % INDICATOR_PERIOD;
+    } else {
+        state.indicator_timer = 0.0;
+    }
+    let indicator_lit =
+        state.indicator.is_some() && state.indicator_timer < INDICATOR_PERIOD * 0.5;
+
+    if state.last_braking != Some(bike.braking) {
+        state.last_braking = Some(bike.braking);
+        let (base_color, emissive) = tail_lamp_colors(bike.braking);
+        if let Some(mut mat) = materials.get_mut(&lamps.tail_lamp) {
+            mat.base_color = base_color;
+            mat.emissive = emissive;
+        }
+        let intensity = if bike.braking { 650.0 } else { 35.0 };
+        for mut light in &mut tail_lights {
+            light.intensity = intensity;
+        }
+    }
+
+    if state.last_indicator_lit != Some((state.indicator, indicator_lit)) {
+        state.last_indicator_lit = Some((state.indicator, indicator_lit));
+        let left_lit = indicator_lit && state.indicator == Some(IndicatorSide::Left);
+        let right_lit = indicator_lit && state.indicator == Some(IndicatorSide::Right);
+        for (handle, lit) in [
+            (&lamps.left_indicator, left_lit),
+            (&lamps.right_indicator, right_lit),
+        ] {
+            let (base_color, emissive) = indicator_colors(lit);
+            if let Some(mut mat) = materials.get_mut(handle) {
+                mat.base_color = base_color;
+                mat.emissive = emissive;
+            }
+        }
+        let (tt_base, tt_emissive) = telltale_colors(indicator_lit);
+        if let Some(mut mat) = materials.get_mut(&lamps.telltale_indicator) {
+            mat.base_color = tt_base;
+            mat.emissive = tt_emissive;
+        }
+        for (light_side, mut light) in &mut indicator_lights {
+            let active = match light_side.0 {
+                IndicatorSide::Left => left_lit,
+                IndicatorSide::Right => right_lit,
+            };
+            light.intensity = if active { 260.0 } else { 0.0 };
+        }
+    }
+
+    let odometer_tenths = ((bike.distance / 100.0).floor() as u32).min(9999);
+    if state.last_odometer_tenths != Some(odometer_tenths) {
+        state.last_odometer_tenths = Some(odometer_tenths);
+        let digits = [
+            ((odometer_tenths / 1000) % 10) as u8,
+            ((odometer_tenths / 100) % 10) as u8,
+            ((odometer_tenths / 10) % 10) as u8,
+            (odometer_tenths % 10) as u8,
+        ];
+        for (segment, mut visibility) in &mut odometer {
+            let mask = digit_mask(digits[segment.place]);
+            let next = if mask & (1 << segment.bit) != 0 {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            visibility.set_if_neq(next);
+        }
+    }
+
     let tank_target = if state.tank_camera { 1.0 } else { 0.0 };
     state.tank_blend += (tank_target - state.tank_blend) * (1.0 - (-10.0 * dt).exp());
     let tank_mix = state.tank_blend * state.tank_blend * (3.0 - 2.0 * state.tank_blend);
 
     let speed_kmh = bike.speed * crate::ride_fx::KMH_PER_MPS;
-    let needle_target = 2.2 - (speed_kmh / 120.0).clamp(0.0, 1.0) * 4.4;
+    let needle_target =
+        SPEEDO_START_ANGLE - (speed_kmh / SPEEDO_MAX_KMH).clamp(0.0, 1.0) * SPEEDO_SWEEP;
     state.needle_angle += (needle_target - state.needle_angle) * (1.0 - (-14.0 * dt).exp());
 
     let speed_effect = if arrival.finished {

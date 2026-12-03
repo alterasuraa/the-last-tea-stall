@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a working rectangular rear tail/brake lamp (dim operational glow, brighter on S), four synchronized amber turn indicators (Q/E at ~90 fpm), and a vintage Bullet 0–160 km/h ivory-dial speedometer with a mechanical odometer and bottom telltale lamps.
 - Added an embedded application icon for the Windows executable and native game window.
 - Refined the Bullet cockpit for the tank camera with curved chrome handlebars, ribbed grips, levers, switch housings, cables, a sculpted maroon tank with knee pads and metallic cap, and a glass-covered speedometer with 0–120 km/h markings.
 - Press C to switch between the chase camera and a tank-mounted rider view over the maroon tank, handlebars, and a warm-lit analogue speedometer.

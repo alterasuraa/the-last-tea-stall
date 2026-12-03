@@ -21,6 +21,8 @@ const SHOULDER_SPEED: f32 = 1.5;
 struct Bike {
     speed: f32,
     heading: f32,
+    distance: f32,
+    braking: bool,
     bump_count: u32,
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
@@ -104,6 +106,7 @@ fn setup(
     let body_parts = bike_model::build(&mut meshes, &mut materials);
 
     commands.spawn((Bike::default(), Transform::from_xyz(-1.4, 0.0, 0.0)));
+    let mut lamps = None;
     commands
         .spawn((
             BikeRig,
@@ -111,7 +114,7 @@ fn setup(
             Visibility::default(),
         ))
         .with_children(|bike| {
-            bike_motion::spawn_model(bike, body_parts);
+            lamps = Some(bike_motion::spawn_model(bike, body_parts));
             bike.spawn((
                 bike_motion::ChaseCamera,
                 Camera3d::default(),
@@ -145,6 +148,9 @@ fn setup(
                     .looking_at(Vec3::new(0.0, 0.0, -16.0), Vec3::Y),
             ));
         });
+    if let Some(lamps) = lamps {
+        commands.insert_resource(lamps);
+    }
 }
 
 fn ride(
@@ -171,10 +177,12 @@ fn ride(
         }
 
         if arrival.finished {
+            bike.braking = false;
             continue;
         }
 
         let braking = keys.pressed(KeyCode::KeyS);
+        bike.braking = braking;
         let throttle = keys.pressed(KeyCode::KeyW) && !braking;
         let speed = bike.speed;
         bike.gearbox.update(speed, throttle, dt);
@@ -213,6 +221,7 @@ fn ride(
         }
 
         pose.translation = new_position;
+        bike.distance += old_position.distance(new_position);
         let next_weather = weather.at(new_position.z);
         weather.set_if_neq(next_weather);
         if hit_edge {
