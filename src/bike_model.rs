@@ -3,6 +3,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub(super) const WHEEL_RADIUS: f32 = 0.322;
 pub(super) const STEERING_PIVOT: Vec3 = Vec3::new(0.0, 0.99, -0.52);
+pub(super) const SPEEDO_PIVOT: Vec3 = Vec3::new(0.0, 1.135, -0.515);
+pub(super) const SPEEDO_TILT: f32 = 0.85;
 const FRONT_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, -0.75);
 const REAR_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, 0.68);
 pub(super) const WHEELBASE: f32 = REAR_AXLE.z - FRONT_AXLE.z;
@@ -21,6 +23,7 @@ pub(super) type Wheel = (Vec3, Vec<ModelPart>);
 pub(super) struct ModelParts {
     pub(super) body: Vec<ModelPart>,
     pub(super) front_end: Vec<ModelPart>,
+    pub(super) speedo_needle: Vec<ModelPart>,
     pub(super) front_wheel: Wheel,
     pub(super) rear_wheel: Wheel,
 }
@@ -34,20 +37,38 @@ pub(super) fn build(
     let rounded = meshes.add(Sphere::new(1.0).mesh().ico(2).expect("valid bike mesh"));
     let tire = meshes.add(Torus::new(0.224, WHEEL_RADIUS));
     let rim = meshes.add(Torus::new(0.215, 0.244));
+    let speedo_bezel = meshes.add(Torus::new(0.049, 0.057));
 
     let maroon = materials.add(StandardMaterial {
         base_color: Color::srgb(0.46, 0.045, 0.10),
         emissive: LinearRgba::rgb(0.010, 0.001, 0.002),
-        perceptual_roughness: 0.46,
+        metallic: 0.15,
+        perceptual_roughness: 0.34,
+        reflectance: 0.55,
         ..default()
     });
-    let rubber = materials.add(Color::srgb(0.072, 0.076, 0.083));
+    let rubber = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.062, 0.066, 0.072),
+        perceptual_roughness: 0.88,
+        reflectance: 0.08,
+        ..default()
+    });
     let seat = materials.add(Color::srgb(0.085, 0.069, 0.062));
-    let frame = materials.add(Color::srgb(0.10, 0.11, 0.12));
+    let frame = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.10, 0.11, 0.12),
+        perceptual_roughness: 0.62,
+        ..default()
+    });
     let metal = materials.add(StandardMaterial {
         base_color: Color::srgb(0.65, 0.63, 0.58),
         metallic: 0.55,
         perceptual_roughness: 0.40,
+        ..default()
+    });
+    let chrome = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.78, 0.76, 0.72),
+        metallic: 0.90,
+        perceptual_roughness: 0.18,
         ..default()
     });
     let tail = materials.add(StandardMaterial {
@@ -58,6 +79,29 @@ pub(super) fn build(
     let lens = materials.add(StandardMaterial {
         base_color: Color::srgb(0.92, 0.80, 0.60),
         emissive: LinearRgba::rgb(0.90, 0.56, 0.24),
+        ..default()
+    });
+    let dial = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.21, 0.17, 0.11),
+        emissive: LinearRgba::rgb(0.22, 0.13, 0.045),
+        perceptual_roughness: 0.78,
+        ..default()
+    });
+    let dial_ink = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.07, 0.06, 0.05),
+        perceptual_roughness: 0.85,
+        ..default()
+    });
+    let glass = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.92, 0.90, 0.85, 0.12),
+        perceptual_roughness: 0.12,
+        reflectance: 0.85,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let needle_paint = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.26, 0.12),
+        emissive: LinearRgba::rgb(0.55, 0.12, 0.04),
         ..default()
     });
 
@@ -138,9 +182,39 @@ pub(super) fn build(
         }
     }
 
-    // Tank, seat, side covers, engine and cooling fins.
-    part(&rounded, &maroon, at(0.0, 0.91, -0.27, 0.188, 0.154, 0.30));
-    part(&rod, &metal, at(0.0, 1.064, -0.22, 0.068, 0.015, 0.068));
+    // Teardrop maroon fuel tank, metallic cap, knee pads, seat, engine and cooling fins.
+    part(
+        &rounded,
+        &maroon,
+        at(0.0, 0.925, -0.29, 0.186, 0.138, 0.27),
+    );
+    part(
+        &rounded,
+        &maroon,
+        at(0.0, 0.905, -0.13, 0.125, 0.105, 0.17),
+    );
+    for side in [-1.0_f32, 1.0] {
+        part(
+            &rounded,
+            &maroon,
+            at(side * 0.052, 0.922, -0.37, 0.145, 0.128, 0.185),
+        );
+        part(
+            &rounded,
+            &rubber,
+            at(side * 0.168, 0.875, -0.21, 0.022, 0.052, 0.125)
+                .with_rotation(Quat::from_rotation_y(side * 0.14)),
+        );
+        part(
+            &block,
+            &chrome,
+            at(side * 0.174, 0.944, -0.28, 0.010, 0.008, 0.105)
+                .with_rotation(Quat::from_rotation_y(side * 0.10)),
+        );
+    }
+    part(&rod, &chrome, at(0.0, 1.062, -0.22, 0.072, 0.010, 0.072));
+    part(&rod, &chrome, at(0.0, 1.071, -0.22, 0.058, 0.013, 0.058));
+    part(&block, &frame, at(0.0, 1.079, -0.22, 0.012, 0.005, 0.022));
     part(&rounded, &seat, at(0.0, 0.91, 0.33, 0.163, 0.069, 0.38));
     part(&block, &frame, at(0.0, 0.701, 0.24, 0.27, 0.27, 0.31));
     part(&rounded, &metal, at(0.0, 0.47, 0.025, 0.178, 0.142, 0.18));
@@ -153,16 +227,34 @@ pub(super) fn build(
         );
     }
 
-    // Twin rear shocks, fork legs and frame rails.
-    for side in [-1.0, 1.0] {
+    // Twin rear shocks, fork legs, curved Bullet handlebars, grips, levers and cables.
+    front_part(
+        &rod,
+        &chrome,
+        tube(
+            Vec3::new(-0.075, 1.050, -0.470),
+            Vec3::new(0.075, 1.050, -0.470),
+            0.026,
+        ),
+    );
+    for side in [-1.0_f32, 1.0] {
         let x = side * 0.098;
         front_part(
             &rod,
-            &metal,
+            &chrome,
             tube(
                 Vec3::new(x, 0.34, front_z),
                 STEERING_PIVOT + Vec3::X * x,
                 0.040,
+            ),
+        );
+        front_part(
+            &rod,
+            &chrome,
+            tube(
+                Vec3::new(side * 0.052, 0.995, -0.505),
+                Vec3::new(side * 0.055, 1.048, -0.472),
+                0.024,
             ),
         );
         part(
@@ -175,24 +267,95 @@ pub(super) fn build(
             &frame,
             tube(Vec3::new(x, 0.37, 0.45), Vec3::new(x, 0.86, -0.49), 0.046),
         );
-        front_part(
-            &rod,
-            &metal,
-            tube(
-                Vec3::new(0.0, 1.025, -0.48),
-                Vec3::new(side * 0.315, 1.115, -0.36),
-                0.030,
-            ),
-        );
+
+        let bar_points = [
+            Vec3::new(side * 0.075, 1.050, -0.470),
+            Vec3::new(side * 0.155, 1.085, -0.445),
+            Vec3::new(side * 0.245, 1.112, -0.395),
+            Vec3::new(side * 0.305, 1.118, -0.365),
+        ];
+        for segment in bar_points.windows(2) {
+            front_part(&rod, &chrome, tube(segment[0], segment[1], 0.025));
+            front_part(
+                &rounded,
+                &chrome,
+                Transform::from_translation(segment[0]).with_scale(Vec3::splat(0.0125)),
+            );
+        }
+
+        // Ribbed rubber grip + flange + chrome bar-end.
+        let grip_start = Vec3::new(side * 0.305, 1.118, -0.365);
+        let grip_end = Vec3::new(side * 0.402, 1.124, -0.322);
+        front_part(&rod, &rubber, tube(grip_start, grip_end, 0.035));
         front_part(
             &rod,
             &rubber,
+            tube(grip_start, grip_start.lerp(grip_end, 0.08), 0.047),
+        );
+        for rib in 1..=6 {
+            let t = 0.18 + rib as f32 * 0.12;
+            front_part(
+                &rod,
+                &rubber,
+                tube(
+                    grip_start.lerp(grip_end, t),
+                    grip_start.lerp(grip_end, t + 0.045),
+                    0.040,
+                ),
+            );
+        }
+        front_part(
+            &rod,
+            &chrome,
             tube(
-                Vec3::new(side * 0.30, 1.11, -0.37),
-                Vec3::new(side * 0.403, 1.128, -0.32),
-                0.048,
+                grip_end,
+                Vec3::new(side * 0.410, 1.1245, -0.3185),
+                0.037,
             ),
         );
+
+        // Switch housing & button detail.
+        front_part(
+            &block,
+            &frame,
+            at(side * 0.278, 1.115, -0.378, 0.044, 0.042, 0.046),
+        );
+        front_part(
+            &block,
+            if side < 0.0 { &chrome } else { &tail },
+            at(side * 0.278, 1.119, -0.353, 0.010, 0.010, 0.006),
+        );
+
+        // Clutch (left) and front brake (right) lever + perch.
+        front_part(
+            &block,
+            &frame,
+            at(side * 0.258, 1.113, -0.394, 0.022, 0.022, 0.026),
+        );
+        let lever_points = [
+            Vec3::new(side * 0.260, 1.110, -0.408),
+            Vec3::new(side * 0.322, 1.112, -0.402),
+            Vec3::new(side * 0.382, 1.116, -0.368),
+        ];
+        for segment in lever_points.windows(2) {
+            front_part(&rod, &chrome, tube(segment[0], segment[1], 0.010));
+        }
+        front_part(
+            &rounded,
+            &chrome,
+            Transform::from_translation(lever_points[2]).with_scale(Vec3::splat(0.010)),
+        );
+
+        // Control cable routing down into the steering head.
+        let cable_points = [
+            Vec3::new(side * 0.258, 1.106, -0.405),
+            Vec3::new(side * 0.165, 1.070, -0.485),
+            Vec3::new(side * 0.095, 1.015, -0.535),
+            Vec3::new(side * 0.065, 0.900, -0.560),
+        ];
+        for segment in cable_points.windows(2) {
+            front_part(&rod, &rubber, tube(segment[0], segment[1], 0.008));
+        }
     }
     part(
         &rod,
@@ -228,9 +391,86 @@ pub(super) fn build(
     part(&rounded, &tail, at(0.0, 0.603, 1.053, 0.087, 0.044, 0.027));
     part(&block, &metal, at(0.0, 0.495, 1.051, 0.126, 0.044, 0.008));
 
+    // Analogue speedometer mounted above the steering head, tilted toward the rider.
+    let speedo_tilt = Quat::from_rotation_x(SPEEDO_TILT);
+    let mut speedo_part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, local: Transform| {
+        let mut pose = Transform::from_translation(SPEEDO_PIVOT).with_rotation(speedo_tilt) * local;
+        pose.translation -= STEERING_PIVOT;
+        front_end.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+    };
+    speedo_part(&rod, &frame, at(0.0, -0.004, 0.0, 0.106, 0.030, 0.106));
+    speedo_part(&speedo_bezel, &chrome, Transform::from_xyz(0.0, 0.013, 0.0));
+    speedo_part(&rod, &dial, at(0.0, 0.011, 0.0, 0.098, 0.004, 0.098));
+
+    // Major (0..120 by 20) and intermediate (10..110 by 20) tick marks.
+    for step in 0..=12 {
+        let angle = 2.2 - step as f32 / 12.0 * 4.4;
+        let major = step % 2 == 0;
+        let (width, length, radial) = if major {
+            (0.0022, 0.0085, -0.039)
+        } else {
+            (0.0013, 0.0052, -0.0405)
+        };
+        let tick_pose = Transform::from_rotation(Quat::from_rotation_y(angle))
+            * at(0.0, 0.0134, radial, width, 0.0012, length);
+        speedo_part(&block, &dial_ink, tick_pose);
+    }
+
+    // Readable numeric markings (0, 20, 40, 60, 80, 100, 120) inside the major ticks.
+    for (step, label) in ["0", "20", "40", "60", "80", "100", "120"].into_iter().enumerate() {
+        let angle = 2.2 - step as f32 / 6.0 * 4.4;
+        let center = Quat::from_rotation_y(angle) * Vec3::new(0.0, 0.0136, -0.0265);
+        let spacing = 0.0046;
+        let start_x = -0.5 * (label.len() as f32 - 1.0) * spacing;
+        for (i, ch) in label.bytes().enumerate() {
+            let x = center.x + start_x + i as f32 * spacing;
+            for seg in digit_segments(ch - b'0') {
+                speedo_part(
+                    &block,
+                    &dial_ink,
+                    at(
+                        x + seg.offset.x,
+                        center.y,
+                        center.z + seg.offset.y,
+                        seg.size.x,
+                        0.0010,
+                        seg.size.y,
+                    ),
+                );
+            }
+        }
+    }
+
+    // Instrument glass cover over the dial and needle.
+    speedo_part(&rod, &glass, at(0.0, 0.0195, 0.0, 0.100, 0.0014, 0.100));
+
+    let speedo_needle = vec![
+        (
+            Mesh3d(block.clone()),
+            MeshMaterial3d(needle_paint.clone()),
+            at(0.0, 0.0156, -0.017, 0.0020, 0.0012, 0.036),
+        ),
+        (
+            Mesh3d(block),
+            MeshMaterial3d(needle_paint),
+            at(0.0, 0.0156, 0.005, 0.0030, 0.0012, 0.010),
+        ),
+        (
+            Mesh3d(rod.clone()),
+            MeshMaterial3d(frame),
+            at(0.0, 0.0160, 0.0, 0.011, 0.0035, 0.011),
+        ),
+        (
+            Mesh3d(rod),
+            MeshMaterial3d(chrome),
+            at(0.0, 0.0174, 0.0, 0.0055, 0.0020, 0.0055),
+        ),
+    ];
+
     ModelParts {
         body,
         front_end,
+        speedo_needle,
         front_wheel,
         rear_wheel,
     }
@@ -241,4 +481,46 @@ fn tube(from: Vec3, to: Vec3, diameter: f32) -> Transform {
     Transform::from_translation((from + to) * 0.5)
         .with_rotation(Quat::from_rotation_arc(Vec3::Y, span.normalize()))
         .with_scale(Vec3::new(diameter, span.length(), diameter))
+}
+
+struct Segment {
+    offset: Vec2,
+    size: Vec2,
+}
+
+fn digit_segments(digit: u8) -> Vec<Segment> {
+    // 7-segment bitmask: bit 0=top, 1=upper-right, 2=lower-right, 3=bottom,
+    // 4=lower-left, 5=upper-left, 6=middle.
+    const MASKS: [u8; 10] = [
+        0b0111111, // 0
+        0b0000110, // 1
+        0b1011011, // 2
+        0b1001111, // 3
+        0b1100110, // 4
+        0b1101101, // 5
+        0b1111101, // 6
+        0b0000111, // 7
+        0b1111111, // 8
+        0b1101111, // 9
+    ];
+    let mask = MASKS.get(digit as usize).copied().unwrap_or(0);
+    let w = 0.0014;
+    let h = 0.0024;
+    let t = 0.00085;
+    let mut segments = Vec::new();
+    let specs = [
+        (0, Vec2::new(0.0, -h), Vec2::new(w * 2.0 + t, t)),
+        (1, Vec2::new(w, -h * 0.5), Vec2::new(t, h + t)),
+        (2, Vec2::new(w, h * 0.5), Vec2::new(t, h + t)),
+        (3, Vec2::new(0.0, h), Vec2::new(w * 2.0 + t, t)),
+        (4, Vec2::new(-w, h * 0.5), Vec2::new(t, h + t)),
+        (5, Vec2::new(-w, -h * 0.5), Vec2::new(t, h + t)),
+        (6, Vec2::new(0.0, 0.0), Vec2::new(w * 2.0 + t, t)),
+    ];
+    for (bit, offset, size) in specs {
+        if mask & (1 << bit) != 0 {
+            segments.push(Segment { offset, size });
+        }
+    }
+    segments
 }

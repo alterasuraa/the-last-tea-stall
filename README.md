@@ -11,6 +11,7 @@ Download [the first playable alpha](https://github.com/alterasuraa/the-last-tea-
 | W | Accelerate |
 | S | Brake |
 | A / D | Steer |
+| C | Toggle tank camera |
 | Esc | Pause |
 | R | Restart the ride |
 

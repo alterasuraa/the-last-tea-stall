@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refined the Bullet cockpit for the tank camera with curved chrome handlebars, ribbed grips, levers, switch housings, cables, a sculpted maroon tank with knee pads and metallic cap, and a glass-covered speedometer with 0–120 km/h markings.
+- Press C to switch between the chase camera and a tank-mounted rider view over the maroon tank, handlebars, and a warm-lit analogue speedometer.
 - A longer halogen beam reveals broken tarmac ahead, and wider pools from the street lamps make the lane easier to read.
 - The village lamps cast clearer pools of light, and the warm headlight reaches a little farther along the tarmac.
 - Distant scenery softens while riding, and the camera refocuses on the glass when you park at the tea stall.
