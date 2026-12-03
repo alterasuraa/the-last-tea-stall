@@ -21,6 +21,11 @@ pub(super) fn parked_camera() -> Transform {
     )
 }
 
+pub(super) fn tea_focus_distance(camera: &Transform) -> f32 {
+    let glass = track::position(TEA_BASE + Vec3::Y * (TEA_HEIGHT * 0.5));
+    (glass - camera.translation).dot(*camera.forward())
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Arrival {
     stopped_for: f32,

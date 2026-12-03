@@ -8,7 +8,7 @@ pub(super) const HALOGEN_COLOR: Color = Color::srgb(1.0, 0.83, 0.60);
 
 pub(super) fn asphalt_material() -> StandardMaterial {
     let mut material = StandardMaterial {
-        base_color: Color::srgb(0.12, 0.12, 0.13),
+        base_color: Color::srgb(0.16, 0.16, 0.17),
         ..default()
     };
     asphalt_finish(&mut material, 0.0);

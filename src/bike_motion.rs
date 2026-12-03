@@ -1,5 +1,8 @@
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
-use bevy::post_process::motion_blur::MotionBlur;
+use bevy::post_process::{
+    dof::{DepthOfField, DepthOfFieldMode},
+    motion_blur::MotionBlur,
+};
 use bevy::prelude::*;
 
 use super::{
@@ -9,6 +12,8 @@ use super::{
 
 const CHASE_OFFSET: Vec3 = Vec3::new(0.0, 2.8, 5.8);
 const CHASE_FOCUS: Vec3 = Vec3::new(0.0, 0.4, -8.0);
+const RIDING_FOCUS_DISTANCE: f32 = 8.0;
+const RIDING_APERTURE: f32 = 0.70;
 const BUMP_DURATION: f32 = 0.48;
 
 #[derive(Component)]
@@ -21,6 +26,17 @@ pub(super) enum MotionPart {
 
 #[derive(Component)]
 pub(super) struct ChaseCamera;
+
+pub(super) fn chase_focus() -> DepthOfField {
+    DepthOfField {
+        mode: DepthOfFieldMode::Gaussian,
+        focal_distance: RIDING_FOCUS_DISTANCE,
+        aperture_f_stops: RIDING_APERTURE,
+        max_circle_of_confusion_diameter: 5.0,
+        max_depth: 130.0,
+        ..default()
+    }
+}
 
 pub(super) fn spawn_model(bike: &mut ChildSpawnerCommands, model: ModelParts) {
     bike.spawn((
@@ -91,12 +107,18 @@ pub(super) fn animate(
     mut parts: Query<(&MotionPart, &mut Transform), (Without<Bike>, Without<ChaseCamera>)>,
     anchors: Query<&Transform, (Without<MotionPart>, Without<ChaseCamera>)>,
     mut cameras: Query<
-        (&ChildOf, &mut Transform, &mut MotionBlur, &mut Projection),
+        (
+            &ChildOf,
+            &mut Transform,
+            &mut MotionBlur,
+            &mut Projection,
+            &mut DepthOfField,
+        ),
         (With<ChaseCamera>, Without<Bike>),
     >,
     mut state: Local<MotionState>,
 ) {
-    let (Ok(bike), Ok((camera_parent, mut camera, mut blur, mut projection))) =
+    let (Ok(bike), Ok((camera_parent, mut camera, mut blur, mut projection, mut focus))) =
         (bikes.single(), cameras.single_mut())
     else {
         return;
@@ -191,8 +213,13 @@ pub(super) fn animate(
             .translation
             .lerp(to_local * (parked.translation - rig.translation), blend);
         camera.rotation = chase.rotation.slerp(to_local * parked.rotation, blend);
+        focus.focal_distance =
+            RIDING_FOCUS_DISTANCE.lerp(crate::stall::tea_focus_distance(&parked), blend);
+        focus.aperture_f_stops = RIDING_APERTURE.lerp(1.8, blend);
     } else {
         *camera = chase;
+        focus.focal_distance = RIDING_FOCUS_DISTANCE;
+        focus.aperture_f_stops = RIDING_APERTURE;
     }
 }
 

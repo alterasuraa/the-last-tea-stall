@@ -59,22 +59,15 @@ pub(super) fn setup(
 
         commands.spawn((
             SpotLight {
-                color: if grove {
-                    Color::srgb(0.67, 0.79, 1.0)
-                } else {
-                    Color::srgb(1.0, 0.78, 0.49)
-                },
-                intensity: if grove { 72_000.0 } else { 105_000.0 },
-                range: 13.0,
-                inner_angle: 0.29,
+                color: Color::srgb(1.0, 0.72, 0.37),
+                intensity: if grove { 470_000.0 } else { 645_000.0 },
+                range: 15.0,
+                inner_angle: 0.40,
                 outer_angle: 0.74,
                 ..default()
             },
             Transform::from_translation(super::track::position(Vec3::new(head_x, 4.26, z)))
-                .looking_at(
-                    super::track::position(Vec3::new(side * 0.9, 0.0, z)),
-                    Vec3::Z,
-                ),
+                .looking_at(super::track::position(Vec3::new(0.0, 0.0, z)), Vec3::Z),
         ));
     }
 }

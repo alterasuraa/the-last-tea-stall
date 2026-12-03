@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A longer halogen beam reveals broken tarmac ahead, and wider pools from the street lamps make the lane easier to read.
+- The village lamps cast clearer pools of light, and the warm headlight reaches a little farther along the tarmac.
+- Distant scenery softens while riding, and the camera refocuses on the glass when you park at the tea stall.
 - Raindrops brighten to soft amber inside the headlight beam and fade toward its edges.
 - Removed the blue cast from the unlit ground, made the warm headlight beam easier to see, and added soft pools of light under the roadside lamps.
 - Asphalt stays black in dry and wet weather, and the terrain behind the trees blends into the night.

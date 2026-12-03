@@ -115,6 +115,16 @@ fn setup(
             bike.spawn((
                 bike_motion::ChaseCamera,
                 Camera3d::default(),
+                bike_motion::chase_focus(),
+                DistanceFog {
+                    color: NIGHT_COLOR,
+                    directional_light_color: Color::NONE,
+                    falloff: FogFalloff::Linear {
+                        start: 70.0,
+                        end: 205.0,
+                    },
+                    ..default()
+                },
                 MotionBlur {
                     shutter_angle: 0.0,
                     samples: 8,
@@ -125,14 +135,14 @@ fn setup(
                 weather::Headlight,
                 SpotLight {
                     color: weather::HALOGEN_COLOR,
-                    intensity: 920_000.0,
+                    intensity: 3_600_000.0,
                     range: 43.0,
-                    inner_angle: 0.19,
-                    outer_angle: 0.44,
+                    inner_angle: 0.10,
+                    outer_angle: 0.27,
                     ..default()
                 },
                 Transform::from_xyz(0.0, 0.85, -0.90)
-                    .looking_at(Vec3::new(0.0, 0.0, -9.5), Vec3::Y),
+                    .looking_at(Vec3::new(0.0, 0.0, -16.0), Vec3::Y),
             ));
         });
 }
