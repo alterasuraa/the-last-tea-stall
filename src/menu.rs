@@ -1,12 +1,15 @@
 use bevy::{
     app::AppExit,
+    asset::RenderAssetUsages,
     audio::{AudioSink, AudioSinkPlayback},
-    ecs::hierarchy::ChildSpawnerCommands,
+    ecs::{hierarchy::ChildSpawnerCommands, system::NonSendMarker},
+    image::{CompressedImageFormats, ImageSampler, ImageType},
     picking::hover::Hovered,
     prelude::*,
     ui::GlobalZIndex,
     ui_widgets::{Activate, Button},
-    window::{MonitorSelection, WindowMode},
+    window::{MonitorSelection, PrimaryWindow, WindowMode},
+    winit::WINIT_WINDOWS,
 };
 
 #[derive(Component, Clone, Copy, Default, PartialEq, Eq)]
@@ -38,6 +41,72 @@ pub(super) fn window_mode() -> WindowMode {
     } else {
         WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
     }
+}
+
+pub(super) fn set_window_icon(
+    windows: Query<Entity, With<PrimaryWindow>>,
+    mut done: Local<bool>,
+    mut kept_icon: Local<Option<winit::window::Icon>>,
+    _non_send_marker: NonSendMarker,
+) {
+    if *done {
+        return;
+    }
+    let Ok(primary) = windows.single() else {
+        return;
+    };
+    let image = match Image::from_buffer(
+        include_bytes!("../assets/icon.png"),
+        ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        true,
+        ImageSampler::Default,
+        RenderAssetUsages::default(),
+    ) {
+        Ok(image) => image,
+        Err(err) => {
+            warn!("Failed to decode embedded window icon PNG: {err}");
+            *done = true;
+            return;
+        }
+    };
+    let (width, height) = (image.width(), image.height());
+    let format = image.texture_descriptor.format;
+    let Some(rgba) = image.data else {
+        warn!("Decoded window icon has no pixel data ({width}x{height}, {format:?})");
+        *done = true;
+        return;
+    };
+    info!(
+        "Decoded embedded window icon: {width}x{height}, {format:?}, {} bytes",
+        rgba.len()
+    );
+    let icon = match winit::window::Icon::from_rgba(rgba, width, height) {
+        Ok(icon) => icon,
+        Err(err) => {
+            warn!("Failed to build winit Icon from RGBA ({width}x{height}): {err}");
+            *done = true;
+            return;
+        }
+    };
+    WINIT_WINDOWS.with_borrow(|winit_windows| {
+        let Some(window) = winit_windows.get_window(primary) else {
+            info!("Waiting for native winit window before applying icon");
+            return;
+        };
+        window.set_window_icon(Some(icon.clone()));
+        info!("Applied small window icon via winit::window::Window::set_window_icon");
+        #[cfg(target_os = "windows")]
+        {
+            use winit::platform::windows::WindowExtWindows;
+            window.set_taskbar_icon(Some(icon.clone()));
+            info!("Applied Windows taskbar icon via WindowExtWindows::set_taskbar_icon");
+        }
+        // Keep the Icon alive so winit's RaiiIcon does not call DestroyIcon on the HICON
+        // while Windows still references it for WM_SETICON.
+        *kept_icon = Some(icon);
+        *done = true;
+    });
 }
 
 pub(super) fn riding(menu: Res<Menu>) -> bool {

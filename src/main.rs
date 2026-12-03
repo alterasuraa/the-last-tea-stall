@@ -56,7 +56,7 @@ fn main() {
         )
         .init_resource::<menu::Menu>()
         .add_systems(Startup, menu::setup)
-        .add_systems(Update, menu::update)
+        .add_systems(Update, (menu::set_window_icon, menu::update))
         .add_systems(
             Update,
             (

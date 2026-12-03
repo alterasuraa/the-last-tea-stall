@@ -13,12 +13,12 @@ Preserve the game's core identity:
 
 ## 2. Technical Stack & Module Responsibilities
 
-- **Language / Engine**: Rust (edition `2024`), `bevy = "=0.20.1"` (with `wav` feature), `rand = "=0.9.2"`.
-- **No external asset pipeline**: All 3D meshes, materials, and 24 kHz mono WAV audio are procedurally generated in code.
+- **Language / Engine**: Rust (edition `2024`), `bevy = "=0.20.1"` (with `wav` feature), `rand = "=0.9.2"`, `winit = "=0.30.13"` (`default-features = false`), and `winresource` (Windows build dependency in `build.rs`).
+- **Procedural asset policy (with icon exception)**: All 3D meshes, materials, and 24 kHz mono WAV audio are procedurally generated in code. The sole exception is the application icon (`assets/icon.ico` embedded via `build.rs` on Windows, and `assets/icon.png` embedded via `include_bytes!` for the native window icon).
 
 Module breakdown (`src/`):
 - `main.rs`: App setup, `Bike` / `BikeRig` state, `ride` physics loop, bicycle-model `steer()`, `follow_track()`, and steering unit tests.
-- `menu.rs`: `Screen::{Title, Riding, Paused}`, `Menu` resource, `window_mode()` (windowed in debug, borderless fullscreen in release), `Esc` pause toggle, and audio sink pause/resume.
+- `menu.rs`: `Screen::{Title, Riding, Paused}`, `Menu` resource, `window_mode()` (windowed in debug, borderless fullscreen in release), `set_window_icon()`, `Esc` pause toggle, and audio sink pause/resume.
 - `track.rs`: Road centerline geometry (`BENDS`), coordinate transforms (`frame`, `position`, `place`, `advance`), bend `outward_drift()`, hazard placement helpers (`pothole_z`, `pothole_gap`, `broken_patch_z`), and `road_mesh()`.
 - `bike_model.rs`: Procedural maroon Bullet assembly (`build()`), `WHEEL_RADIUS` (`0.322`), `STEERING_PIVOT`, `WHEELBASE` (`1.43`), and speed-limited `fork_angle()`.
 - `bike_motion.rs`: Hierarchy animation (`MotionPart::{Lean, Body, Steering, Wheel}`), suspension bump dip, `ChaseCamera` world-space lag, speed-scaled FOV (`45°`–`50°`), `MotionBlur`, `DepthOfField`, and arrival camera transition.
