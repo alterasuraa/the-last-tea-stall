@@ -2,32 +2,96 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
-const BEND_START: f32 = 110.0;
-const BEND_LENGTH: f32 = 148.0;
-const BEND_ANGLE: f32 = 0.48;
 const POTHOLE_BUFFER: f32 = 8.0;
 
-pub(super) const POTHOLE_GAP: f32 = BEND_LENGTH + 2.0 * POTHOLE_BUFFER;
+struct Bend {
+    start: f32,
+    length: f32,
+    angle: f32,
+}
+
+impl Bend {
+    fn end(&self) -> f32 {
+        self.start + self.length
+    }
+}
+
+const BENDS: [Bend; 7] = [
+    Bend {
+        start: 440.0,
+        length: 210.0,
+        angle: 0.34,
+    },
+    Bend {
+        start: 880.0,
+        length: 240.0,
+        angle: -0.62,
+    },
+    Bend {
+        start: 1_390.0,
+        length: 190.0,
+        angle: 0.52,
+    },
+    Bend {
+        start: 1_765.0,
+        length: 250.0,
+        angle: 0.43,
+    },
+    Bend {
+        start: 2_225.0,
+        length: 260.0,
+        angle: -0.69,
+    },
+    Bend {
+        start: 2_700.0,
+        length: 215.0,
+        angle: -0.46,
+    },
+    Bend {
+        start: 3_160.0,
+        length: 250.0,
+        angle: 0.58,
+    },
+];
+
+pub(super) fn pothole_gap() -> f32 {
+    BENDS
+        .iter()
+        .map(|bend| bend.length + 2.0 * POTHOLE_BUFFER)
+        .sum()
+}
 
 fn frame(z: f32) -> (Vec3, Quat) {
     let distance = -z;
-    if distance <= BEND_START {
-        return (Vec3::new(0.0, 0.0, z), Quat::IDENTITY);
+    let mut center = Vec3::ZERO;
+    let mut heading = 0.0;
+    let mut previous_end = 0.0;
+    for bend in &BENDS {
+        let rotation = Quat::from_rotation_y(-heading);
+        if distance <= bend.start {
+            return (
+                center + rotation * Vec3::NEG_Z * (distance - previous_end),
+                rotation,
+            );
+        }
+        center += rotation * Vec3::NEG_Z * (bend.start - previous_end);
+
+        let radius = bend.length / bend.angle;
+        let arc = (distance - bend.start).min(bend.length) / radius;
+        let (sin, cos) = arc.sin_cos();
+        center += rotation * Vec3::new(radius * (1.0 - cos), 0.0, -radius * sin);
+        heading += arc;
+        if distance <= bend.end() {
+            return (center, Quat::from_rotation_y(-heading));
+        }
+        previous_end = bend.end();
     }
 
-    let radius = BEND_LENGTH / BEND_ANGLE;
-    let arc_distance = (distance - BEND_START).min(BEND_LENGTH);
-    let heading = arc_distance / radius;
-    let straight_distance = (distance - BEND_START - BEND_LENGTH).max(0.0);
-    let (sin, cos) = heading.sin_cos();
-
-    let center = Vec3::new(
-        radius * (1.0 - cos) + straight_distance * sin,
-        0.0,
-        -BEND_START - radius * sin - straight_distance * cos,
-    );
-
-    (center, Quat::from_rotation_y(-heading))
+    let rotation = Quat::from_rotation_y(-heading);
+    (
+        center + rotation * Vec3::NEG_Z * (distance - previous_end),
+        rotation,
+    )
 }
 
 pub(super) fn position(local: Vec3) -> Vec3 {
@@ -43,20 +107,32 @@ pub(super) fn place(mut transform: Transform) -> Transform {
     transform
 }
 
-pub(super) fn pothole_z(distance: f32) -> f32 {
-    if distance >= BEND_START - POTHOLE_BUFFER {
-        -(distance + POTHOLE_GAP)
-    } else {
-        -distance
+pub(super) fn pothole_z(mut distance: f32) -> f32 {
+    for bend in &BENDS {
+        if distance < bend.start - POTHOLE_BUFFER {
+            break;
+        }
+        distance += bend.length + 2.0 * POTHOLE_BUFFER;
     }
+    -distance
 }
 
-pub(super) fn outward_drift(z: f32, speed: f32) -> f32 {
-    let into_bend = -z - BEND_START;
-    let fade = (into_bend.min(BEND_LENGTH - into_bend) / 22.0).clamp(0.0, 1.0);
+pub(super) fn outward_drift(z: f32, speed: f32, wetness: f32) -> f32 {
+    let distance = -z;
+    let Some(bend) = BENDS
+        .iter()
+        .find(|bend| (bend.start..bend.end()).contains(&distance))
+    else {
+        return 0.0;
+    };
+    let fade = ((distance - bend.start).min(bend.end() - distance) / 22.0).clamp(0.0, 1.0);
 
-    // Right turn: a bike carrying too much speed tends to run wide to the left.
-    -fade * ((speed - 17.5) * 0.14).clamp(0.0, 1.8)
+    // Wet asphalt lowers the speed where the bike begins running wide.
+    let speed_threshold = 17.5 - 3.7 * wetness;
+    let drift_gain = 0.14 + 0.07 * wetness;
+    -bend.angle.signum()
+        * fade
+        * ((speed - speed_threshold) * drift_gain).clamp(0.0, 1.8 + 0.65 * wetness)
 }
 
 pub(super) fn road_mesh(road_end: f32) -> Mesh {

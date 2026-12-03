@@ -1,9 +1,9 @@
-use bevy::audio::Volume;
-use bevy::prelude::*;
+use bevy::{asset::RenderAssetUsages, audio::Volume, mesh::PrimitiveTopology, prelude::*};
 
 use super::{Bike, ROAD_END, stall::Arrival};
 
 pub(super) const KMH_PER_MPS: f32 = 3.6;
+pub(super) const SAMPLE_RATE: u32 = 24_000;
 
 const UPSHIFT_KMH: [f32; 4] = [22.0, 42.0, 62.0, 82.0];
 const DOWNSHIFT_KMH: [f32; 4] = [16.0, 34.0, 53.0, 72.0];
@@ -50,17 +50,54 @@ impl Gearbox {
 }
 
 #[derive(Resource)]
-pub(super) struct Potholes(pub(super) Vec<(f32, f32)>);
+pub(super) struct Potholes(pub(super) Vec<SurfaceHazard>);
+
+pub(super) struct SurfaceHazard {
+    center: Vec2,
+    half_size: Vec2,
+    yaw: f32,
+    profile: usize,
+}
+
+impl SurfaceHazard {
+    fn pose(&self) -> Transform {
+        let height = if self.profile == 0 { 0.020 } else { 0.013 };
+        super::track::place(
+            Transform::from_xyz(self.center.x, height, self.center.y)
+                .with_rotation(Quat::from_rotation_y(self.yaw))
+                .with_scale(Vec3::new(self.half_size.x, 1.0, self.half_size.y)),
+        )
+    }
+
+    pub(super) fn crosses(&self, x: f32, old_z: f32, new_z: f32) -> bool {
+        if old_z <= self.center.y || new_z > self.center.y {
+            return false;
+        }
+        let offset = x - self.center.x;
+        let (sin, cos) = self.yaw.sin_cos();
+        let point = Vec2::new(offset * cos, offset * sin);
+        let normalized = point / (self.half_size + Vec2::splat(0.13));
+        if self.profile == 0 {
+            normalized.abs().max_element() <= 1.0
+        } else {
+            normalized.length_squared() <= 1.0
+        }
+    }
+
+    pub(super) fn speed_retention(&self) -> f32 {
+        if self.profile == 0 { 0.76 } else { 0.58 }
+    }
+}
 
 impl Default for Potholes {
     fn default() -> Self {
         // Keep the start and the approach to the stall clear.
-        let span = -ROAD_END - 74.0 - super::track::POTHOLE_GAP;
+        let span = -ROAD_END - 74.0 - super::track::pothole_gap();
         if span <= 0.0 {
             return Self(Vec::new());
         }
 
-        let count = ((span / 30.0).ceil() as usize).clamp(1, 20);
+        let count = (span / 30.0).ceil() as usize;
         let free_space = span - 10.0 * (count - 1) as f32;
         let mut offsets: Vec<f32> = (0..count)
             .map(|_| rand::random_range(0.0..=free_space))
@@ -72,9 +109,23 @@ impl Default for Potholes {
                 .into_iter()
                 .enumerate()
                 .map(|(i, offset)| {
-                    let x = rand::random_range(-2.8..=2.8);
+                    let x = rand::random_range(-2.65..=2.65);
                     let z = super::track::pothole_z(14.0 + offset + 10.0 * i as f32);
-                    (x, z)
+                    let profile = i % 4;
+                    let half_size = if profile == 0 {
+                        Vec2::splat(rand::random_range(0.50..0.74))
+                    } else {
+                        Vec2::new(
+                            rand::random_range(0.63..0.94),
+                            rand::random_range(0.31..0.53),
+                        )
+                    };
+                    SurfaceHazard {
+                        center: Vec2::new(x, z),
+                        half_size,
+                        yaw: rand::random_range(-0.55..0.55),
+                        profile,
+                    }
                 })
                 .collect(),
         )
@@ -103,15 +154,26 @@ pub(super) fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut audio: ResMut<Assets<AudioSource>>,
 ) {
-    let mesh = meshes.add(Cuboid::new(1.25, 0.02, 1.0));
-    let surface = materials.add(Color::srgb(0.025, 0.028, 0.032));
+    let meshes = [
+        meshes.add(Cuboid::new(2.0, 0.04, 2.0)),
+        meshes.add(pothole_mesh(1.7)),
+        meshes.add(pothole_mesh(3.8)),
+        meshes.add(pothole_mesh(5.2)),
+    ];
+    let bump_surface = materials.add(Color::srgb(0.115, 0.110, 0.095));
+    let hole_surface = materials.add(Color::srgb(0.13, 0.13, 0.15));
 
-    for (i, &(x, z)) in potholes.0.iter().enumerate() {
+    for (i, hazard) in potholes.0.iter().enumerate() {
+        let surface = if hazard.profile == 0 {
+            &bump_surface
+        } else {
+            &hole_surface
+        };
         commands.spawn((
             PotholeMarker(i),
-            Mesh3d(mesh.clone()),
+            Mesh3d(meshes[hazard.profile].clone()),
             MeshMaterial3d(surface.clone()),
-            super::track::place(Transform::from_xyz(x, 0.015, z)),
+            hazard.pose(),
         ));
     }
 
@@ -165,10 +227,45 @@ pub(super) fn sync_potholes(
 ) {
     if potholes.is_changed() {
         for (marker, mut pose) in &mut markers {
-            let (x, z) = potholes.0[marker.0];
-            *pose = super::track::place(Transform::from_xyz(x, 0.015, z));
+            *pose = potholes.0[marker.0].pose();
         }
     }
+}
+
+fn pothole_mesh(seed: f32) -> Mesh {
+    const SIDES: usize = 20;
+    let rim = |i: usize| {
+        let angle = (i % SIDES) as f32 * std::f32::consts::TAU / SIDES as f32;
+        let radius = 1.0 + 0.10 * (angle * 3.0 + seed).sin() + 0.08 * (angle * 7.0 - seed).cos();
+        Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius)
+    };
+    let mut positions = Vec::with_capacity(SIDES * 9);
+    let mut colors = Vec::with_capacity(SIDES * 9);
+    let mut triangle = |a: (Vec3, f32), b: (Vec3, f32), c: (Vec3, f32)| {
+        for (point, shade) in [a, b, c] {
+            positions.push(point.to_array());
+            colors.push([shade, shade, shade, 1.0]);
+        }
+    };
+    for i in 0..SIDES {
+        let a = rim(i);
+        let b = rim(i + 1);
+        let inner_a = (a * 0.79, 0.09);
+        let inner_b = (b * 0.79, 0.09);
+        triangle((Vec3::ZERO, 0.055), inner_b, inner_a);
+        triangle(inner_a, inner_b, (b, 0.62));
+        triangle(inner_a, (b, 0.62), (a, 0.62));
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 1.0, 0.0]; positions.len()],
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 impl RideSounds {
@@ -214,7 +311,7 @@ pub(super) fn update_engine(
 
     let target_pitch = gearbox.pitch(bike.speed);
     let target_volume = if arrival.finished {
-        0.0
+        0.24
     } else if shifting {
         0.055
     } else if keys.pressed(KeyCode::KeyW) && !keys.pressed(KeyCode::KeyS) {
@@ -250,13 +347,11 @@ pub(super) fn update_engine(
     }
 }
 
-const SAMPLE_RATE: u32 = 24_000;
-
 fn tone(hz: f32, seconds: f32) -> f32 {
     (std::f32::consts::TAU * hz * seconds).sin()
 }
 
-fn make_wav(count: u32, mut wave: impl FnMut(u32) -> f32) -> AudioSource {
+pub(super) fn make_wav(count: u32, mut wave: impl FnMut(u32) -> f32) -> AudioSource {
     let data_size = count * 2;
     let mut bytes = Vec::with_capacity(44 + data_size as usize);
 

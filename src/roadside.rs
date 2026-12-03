@@ -2,7 +2,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
-use super::ROAD_END;
+use super::{ROAD_END, track};
 
 pub(super) fn setup(
     mut commands: Commands,
@@ -10,10 +10,17 @@ pub(super) fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let ground = materials.add(Color::srgb(0.075, 0.090, 0.074));
+    let road_samples = (0..=(-ROAD_END / 20.0).ceil() as usize)
+        .map(|i| track::position(Vec3::new(0.0, 0.0, -20.0 * i as f32)));
+    let (min, max) = road_samples.fold((Vec3::ZERO, Vec3::ZERO), |(min, max), position| {
+        (min.min(position), max.max(position))
+    });
+    let size = max - min;
+    let center = (min + max) * 0.5;
     commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(320.0, 0.1, -ROAD_END + 30.0))),
+        Mesh3d(meshes.add(Cuboid::new(size.x + 360.0, 0.1, size.z + 240.0))),
         MeshMaterial3d(ground),
-        Transform::from_xyz(0.0, -0.12, ROAD_END * 0.5),
+        Transform::from_xyz(center.x, -0.12, center.z),
     ));
 
     let column = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
@@ -26,14 +33,16 @@ pub(super) fn setup(
         ..default()
     });
 
-    for (fraction, side) in [
-        (0.14, -1.0),
-        (0.235, 1.0),
-        (0.49, -1.0),
-        (0.72, 1.0),
-        (0.86, -1.0),
-    ] {
-        let z = ROAD_END * fraction;
+    for (i, distance) in [
+        62.0, 144.0, 305.0, 515.0, 596.0, 765.0, 907.0, 1_035.0, 1_223.0, 1_415.0, 1_501.0,
+        1_654.0, 1_872.0, 2_029.0, 2_188.0, 2_381.0, 2_531.0, 2_805.0, 2_990.0, 3_204.0, 3_324.0,
+        3_519.0, 3_667.0, 3_748.0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let z = -distance;
+        let side = if i % 2 == 0 { -1.0 } else { 1.0 };
         let x = side * 5.6;
         let head_x = side * 4.25;
         for (center, size, material) in [
@@ -112,7 +121,21 @@ fn spawn_palms(
         (-8.1, 366.0, 16.0),
     ];
 
-    for (i, &(x, distance, height)) in palms.iter().enumerate() {
+    let groves = [
+        460.0, 928.0, 1_385.0, 1_808.0, 2_263.0, 2_730.0, 3_222.0, 3_610.0,
+    ];
+    let extra = groves
+        .into_iter()
+        .enumerate()
+        .flat_map(|(group, distance)| {
+            let side = if group % 2 == 0 { -1.0 } else { 1.0 };
+            [
+                (side * 6.8, distance, 14.0),
+                (side * 10.7, distance + 11.0, 18.0),
+                (-side * 7.4, distance + 34.0, 15.5),
+            ]
+        });
+    for (i, (x, distance, height)) in palms.into_iter().chain(extra).enumerate() {
         if distance > -ROAD_END - 48.0 {
             continue;
         }

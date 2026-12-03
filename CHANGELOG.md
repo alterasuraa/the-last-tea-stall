@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Rain starts before the bend, shows up in the headlight, and leaves a wet sheen under the village lamps.
+- Wet asphalt reduces steering grip. Carrying too much speed into the bend makes the bike run wider.
+- Parking at the tea stall lets the engine fall quiet as rain taps on the tin roof. The camera settles on a steaming glass of tea. Press R whenever you're ready for another ride.
+- Roof rain now sounds like quieter, distinct drops on tin. At higher speeds the chase camera widens slightly and adds motion blur.
+- The ride now covers 3.8 km, with seven left and right bends and longer straights.
+- Each ride can stay dry or get rain at a different point along the route. The bike idles at the stall, with softer tin-roof rain on wet rides.
+- Square bumps and irregular oval potholes look and feel different. Motion blur is stronger at high speeds.
+
 ## v0.1.0-alpha.1
 
 First playable Windows build.

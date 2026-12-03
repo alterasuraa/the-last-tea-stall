@@ -1,4 +1,5 @@
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
+use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
 
 use super::{
@@ -77,19 +78,25 @@ pub(super) struct MotionState {
     bump_time: Option<f32>,
     camera_world: Option<Vec3>,
     last_road_z: Option<f32>,
+    arrival_blend: f32,
+    speed_effect: f32,
 }
 
 pub(super) fn animate(
     menu: Res<crate::menu::Menu>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    arrival: Res<crate::stall::Arrival>,
     bikes: Query<(&Bike, &Transform), Without<MotionPart>>,
     mut parts: Query<(&MotionPart, &mut Transform), (Without<Bike>, Without<ChaseCamera>)>,
     anchors: Query<&Transform, (Without<MotionPart>, Without<ChaseCamera>)>,
-    mut cameras: Query<(&ChildOf, &mut Transform), (With<ChaseCamera>, Without<Bike>)>,
+    mut cameras: Query<
+        (&ChildOf, &mut Transform, &mut MotionBlur, &mut Projection),
+        (With<ChaseCamera>, Without<Bike>),
+    >,
     mut state: Local<MotionState>,
 ) {
-    let (Ok((bike, road_pose)), Ok((camera_parent, mut camera))) =
+    let (Ok((bike, road_pose)), Ok((camera_parent, mut camera, mut blur, mut projection))) =
         (bikes.single(), cameras.single_mut())
     else {
         return;
@@ -102,6 +109,19 @@ pub(super) fn animate(
     let restarting = keys.just_pressed(KeyCode::KeyR) || menu.restart;
     if restarting {
         *state = MotionState::default();
+    }
+    let speed_kmh = bike.speed * crate::ride_fx::KMH_PER_MPS;
+    let speed_effect = if arrival.finished {
+        0.0
+    } else {
+        speed_effect_at(speed_kmh)
+    };
+    state.speed_effect += (speed_effect - state.speed_effect) * (1.0 - (-7.0 * dt).exp());
+    // The blur follows a target exposure so it remains visible at high refresh rates.
+    let exposure = (0.037 / dt.max(0.005)).clamp(0.7, 4.0);
+    blur.shutter_angle = exposure * state.speed_effect;
+    if let Projection::Perspective(perspective) = &mut *projection {
+        perspective.fov = (45.0 + 5.0 * state.speed_effect).to_radians();
     }
     if bike.bump_count != state.last_bump {
         state.bump_time = Some(0.0);
@@ -159,7 +179,25 @@ pub(super) fn animate(
     let local_offset =
         CHASE_OFFSET + local_lag.clamp(Vec3::new(-0.72, -0.16, -0.28), Vec3::new(0.72, 0.16, 0.76));
     state.camera_world = Some(rig.translation + rig.rotation * local_offset);
-    *camera = Transform::from_translation(local_offset).looking_at(CHASE_FOCUS, Vec3::Y);
+    let chase = Transform::from_translation(local_offset).looking_at(CHASE_FOCUS, Vec3::Y);
+    if arrival.finished {
+        state.arrival_blend = (state.arrival_blend + dt / 1.8).min(1.0);
+        let t = state.arrival_blend;
+        let blend = t * t * (3.0 - 2.0 * t);
+        let parked = crate::stall::parked_camera();
+        let to_local = rig.rotation.inverse();
+        camera.translation = chase
+            .translation
+            .lerp(to_local * (parked.translation - rig.translation), blend);
+        camera.rotation = chase.rotation.slerp(to_local * parked.rotation, blend);
+    } else {
+        *camera = chase;
+    }
+}
+
+fn speed_effect_at(speed_kmh: f32) -> f32 {
+    let t = ((speed_kmh - 42.0) / 53.0).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn suspension_dip(age: f32) -> f32 {

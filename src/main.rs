@@ -1,13 +1,14 @@
-mod menu;
 mod bike_model;
 mod bike_motion;
+mod menu;
 mod ride_fx;
 mod roadside;
 mod stall;
 mod track;
-use bevy::prelude::*;
+mod weather;
+use bevy::{post_process::motion_blur::MotionBlur, prelude::*};
 
-const ROAD_END: f32 = -440.0;
+const ROAD_END: f32 = -3_800.0;
 const MAX_SPEED: f32 = 110.0 / ride_fx::KMH_PER_MPS;
 const BRAKE_RAMP_SECONDS: f32 = 0.18;
 
@@ -35,9 +36,16 @@ fn main() {
         }))
         .init_resource::<stall::Arrival>()
         .init_resource::<ride_fx::Potholes>()
+        .init_resource::<weather::Weather>()
         .add_systems(
             Startup,
-            (setup, roadside::setup, stall::setup, ride_fx::setup),
+            (
+                setup,
+                roadside::setup,
+                stall::setup,
+                ride_fx::setup,
+                weather::setup,
+            ),
         )
         .init_resource::<menu::Menu>()
         .add_systems(Startup, menu::setup)
@@ -50,6 +58,8 @@ fn main() {
                 ride_fx::sync_potholes,
                 ride_fx::update_engine,
                 bike_motion::animate,
+                weather::render,
+                stall::update_arrival,
                 stall::update_hint,
             )
                 .chain()
@@ -68,6 +78,7 @@ fn setup(
     ambient.brightness = 35.0;
 
     commands.spawn((
+        weather::Asphalt,
         Mesh3d(meshes.add(track::road_mesh(ROAD_END))),
         MeshMaterial3d(materials.add(Color::srgb(0.20, 0.20, 0.22))),
         Transform::default(),
@@ -97,9 +108,14 @@ fn setup(
             bike.spawn((
                 bike_motion::ChaseCamera,
                 Camera3d::default(),
+                MotionBlur {
+                    shutter_angle: 0.0,
+                    samples: 8,
+                },
                 Transform::from_xyz(0.0, 2.8, 5.8).looking_at(Vec3::new(0.0, 0.4, -8.0), Vec3::Y),
             ));
             bike.spawn((
+                weather::Headlight,
                 SpotLight {
                     color: Color::srgb(1.0, 0.88, 0.67),
                     intensity: 160_000.0,
@@ -123,6 +139,7 @@ fn ride(
     mut arrival: ResMut<stall::Arrival>,
     mut potholes: ResMut<ride_fx::Potholes>,
     sounds: Res<ride_fx::RideSounds>,
+    mut weather: ResMut<weather::Weather>,
 ) {
     let dt = time.delta_secs().min(0.05);
 
@@ -131,6 +148,7 @@ fn ride(
             *arrival = stall::Arrival::default();
             *potholes = ride_fx::Potholes::default();
             *bike = Bike::default();
+            *weather = weather::Weather::default();
             pose.translation = Vec3::new(-1.4, 0.0, 0.0);
             continue;
         }
@@ -159,25 +177,27 @@ fn ride(
 
         let steering =
             i8::from(keys.pressed(KeyCode::KeyD)) - i8::from(keys.pressed(KeyCode::KeyA));
-        let lateral_speed = (bike.speed * 0.3).min(3.5);
+        let lateral_speed = (bike.speed * 0.3).min(3.5) * weather.steering_grip();
         let right_edge = stall::right_edge(pose.translation.z);
         pose.translation.x = (pose.translation.x
             + (f32::from(steering) * lateral_speed
-                + track::outward_drift(pose.translation.z, bike.speed))
+                + track::outward_drift(pose.translation.z, bike.speed, weather.wetness()))
                 * dt)
             .clamp(-3.5, right_edge);
 
         let old_z = pose.translation.z;
         let new_z = (old_z - bike.speed * dt).max(ROAD_END);
-        for &(x, z) in &potholes.0 {
-            if old_z > z && new_z <= z && (pose.translation.x - x).abs() < 0.7 {
-                bike.speed *= 0.5;
+        for hazard in &potholes.0 {
+            if hazard.crosses(pose.translation.x, old_z, new_z) {
+                bike.speed *= hazard.speed_retention();
                 bike.bump_count = bike.bump_count.wrapping_add(1);
                 sounds.play_bump(&mut commands);
             }
         }
 
         pose.translation.z = new_z;
+        let next_weather = weather.at(new_z);
+        weather.set_if_neq(next_weather);
         if new_z <= ROAD_END {
             bike.speed = 0.0;
         }
