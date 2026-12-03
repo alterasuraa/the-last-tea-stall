@@ -127,8 +127,63 @@ impl Default for Potholes {
                         profile,
                     }
                 })
+                .chain(broken_patch_hazards())
                 .collect(),
         )
+    }
+}
+
+fn broken_patch_hazards() -> impl Iterator<Item = SurfaceHazard> {
+    let start = super::track::broken_patch_z();
+    // Each row shifts the damage, leaving a continuous line on the left.
+    [
+        (2.02, 1.8, 1.40, 0.68, -0.14, 1),
+        (0.74, 4.5, 1.37, 0.82, 0.23, 2),
+        (2.69, 7.7, 0.79, 0.96, -0.30, 3),
+        (0.41, 10.5, 1.16, 0.68, -0.33, 3),
+        (2.01, 13.6, 1.33, 0.64, 0.17, 2),
+    ]
+    .into_iter()
+    .map(
+        move |(x, offset, width, length, yaw, profile)| SurfaceHazard {
+            center: Vec2::new(x, start - offset),
+            half_size: Vec2::new(width, length),
+            yaw,
+            profile,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broken_patch_leaves_a_clear_left_line_on_every_ride() {
+        let start = super::super::track::broken_patch_z();
+        for _ in 0..8 {
+            let hazards = Potholes::default();
+            let patch: Vec<_> = hazards
+                .0
+                .iter()
+                .filter(|hazard| (start - 27.0..start + 9.0).contains(&hazard.center.y))
+                .collect();
+            assert_eq!(patch.len(), 5);
+            for x in [-3.0, -2.0, -1.4] {
+                assert!(
+                    patch
+                        .iter()
+                        .all(|hazard| !hazard.crosses(x, start, start - 16.0))
+                );
+            }
+            for x in [-0.1, 0.75, 2.0, 3.2] {
+                assert!(
+                    patch
+                        .iter()
+                        .any(|hazard| hazard.crosses(x, start, start - 16.0))
+                );
+            }
+        }
     }
 }
 
@@ -154,6 +209,18 @@ pub(super) fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut audio: ResMut<Assets<AudioSource>>,
 ) {
+    commands.spawn((
+        Name::new("Broken asphalt around the potholes"),
+        Mesh3d(meshes.add(broken_asphalt_mesh())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            perceptual_roughness: 0.92,
+            reflectance: 0.22,
+            ..default()
+        })),
+        Transform::default(),
+    ));
+
     let meshes = [
         meshes.add(Cuboid::new(2.0, 0.04, 2.0)),
         meshes.add(pothole_mesh(1.7)),
@@ -219,6 +286,65 @@ pub(super) fn setup(
             ..default()
         },
     ));
+}
+
+fn broken_asphalt_mesh() -> Mesh {
+    let mut positions = Vec::new();
+    let mut colors = Vec::new();
+    let start = super::track::broken_patch_z();
+    let mut triangle = |points: [Vec2; 3], height: f32, value: f32| {
+        let color = Color::srgb(value, value * 0.98, value * 0.94).to_linear();
+        for point in points {
+            positions.push(
+                super::track::position(Vec3::new(point.x, height, start - point.y)).to_array(),
+            );
+            colors.push([color.red, color.green, color.blue, 1.0]);
+        }
+    };
+    // A jagged repair scar links the potholes into one readable stretch of damage.
+    let edges = [
+        (0.0, 2.05, 2.38),
+        (0.75, 0.76, 3.34),
+        (2.2, 0.10, 3.75),
+        (4.4, -0.97, 3.23),
+        (7.2, -0.44, 3.85),
+        (10.5, -1.04, 3.33),
+        (13.5, -0.31, 3.68),
+        (15.3, 1.65, 3.11),
+        (16.0, 2.30, 2.55),
+    ];
+    for (index, row) in edges.windows(2).enumerate() {
+        let [(near, left, right), (far, next_left, next_right)] = [row[0], row[1]];
+        let a = Vec2::new(left, near);
+        let b = Vec2::new(right, near);
+        let c = Vec2::new(next_left, far);
+        let d = Vec2::new(next_right, far);
+        let tone = if index % 2 == 0 { 0.148 } else { 0.155 };
+        triangle([a, b, c], 0.004, tone);
+        triangle([b, d, c], 0.004, tone + 0.006);
+
+        let mid = a.lerp(b, 0.42).lerp(c.lerp(d, 0.68), 0.52);
+        for (from, to) in [
+            (a.lerp(b, 0.22), mid),
+            (mid, c.lerp(d, 0.62)),
+            (mid, b.lerp(d, 0.70)),
+        ] {
+            let w = (to - from).perp().normalize() * 0.026;
+            triangle([from + w, from - w, to + w], 0.007, 0.065);
+            triangle([from - w, to - w, to + w], 0.007, 0.065);
+        }
+    }
+
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 1.0, 0.0]; positions.len()],
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 pub(super) fn sync_potholes(

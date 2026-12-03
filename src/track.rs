@@ -6,6 +6,8 @@ const POTHOLE_BUFFER: f32 = 8.0;
 pub(super) const BRIDGE_CENTER: f32 = 3_442.0;
 pub(super) const BRIDGE_HALF_LENGTH: f32 = 20.0;
 const BRIDGE_CLEARANCE: f32 = BRIDGE_HALF_LENGTH + 4.0;
+const BROKEN_BEND: usize = 1;
+const BROKEN_PATCH_CLEARANCE: f32 = 38.0;
 
 struct Bend {
     start: f32,
@@ -60,7 +62,8 @@ const BENDS: [Bend; 7] = [
 pub(super) fn pothole_gap() -> f32 {
     BENDS
         .iter()
-        .map(|bend| bend.length + 2.0 * POTHOLE_BUFFER)
+        .enumerate()
+        .map(|(index, bend)| hazard_gap(index, bend))
         .sum::<f32>()
         + 2.0 * BRIDGE_CLEARANCE
 }
@@ -112,16 +115,29 @@ pub(super) fn place(mut transform: Transform) -> Transform {
 }
 
 pub(super) fn pothole_z(mut distance: f32) -> f32 {
-    for bend in &BENDS {
+    for (index, bend) in BENDS.iter().enumerate() {
         if distance < bend.start - POTHOLE_BUFFER {
             break;
         }
-        distance += bend.length + 2.0 * POTHOLE_BUFFER;
+        distance += hazard_gap(index, bend);
     }
     if distance >= BRIDGE_CENTER - BRIDGE_CLEARANCE {
         distance += 2.0 * BRIDGE_CLEARANCE;
     }
     -distance
+}
+
+fn hazard_gap(index: usize, bend: &Bend) -> f32 {
+    let exit_buffer = if index == BROKEN_BEND {
+        BROKEN_PATCH_CLEARANCE
+    } else {
+        POTHOLE_BUFFER
+    };
+    bend.length + POTHOLE_BUFFER + exit_buffer
+}
+
+pub(super) fn broken_patch_z() -> f32 {
+    -BENDS[BROKEN_BEND].end() - 9.0
 }
 
 pub(super) fn outward_drift(z: f32, speed: f32, wetness: f32) -> f32 {

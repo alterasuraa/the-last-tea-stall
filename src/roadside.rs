@@ -11,6 +11,7 @@ pub(super) fn setup(
 ) {
     let column = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     spawn_palms(&mut commands, &mut meshes, &mut materials);
+    super::village_trees::spawn(&mut commands, &mut meshes, &mut materials);
 
     let pole = materials.add(Color::srgb(0.20, 0.20, 0.17));
     let bulb = materials.add(StandardMaterial {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added avenues of broad roadside trees with branches arching over earthen verges.
+- Added a broken stretch of asphalt after the second bend, with a clean line on the left.
 - Added a coconut-lined opening, two shuttered shops, a blue-lit bus shelter, and a concrete bridge before the final run to the tea stall.
 
 - Rain starts before the bend, shows up in the headlight, and leaves a wet sheen under the village lamps.

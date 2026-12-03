@@ -6,6 +6,7 @@ mod ride_fx;
 mod roadside;
 mod stall;
 mod track;
+mod village_trees;
 mod weather;
 use bevy::{post_process::motion_blur::MotionBlur, prelude::*};
 
