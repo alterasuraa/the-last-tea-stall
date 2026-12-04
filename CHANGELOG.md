@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Stage 2 mechanical audio: synchronized indicator relay ticks (`Q`/`E`), electromagnetic horn (`B`), speed- and severity-scaled suspension thuds with cooldown, and tactile ignition/switch clicks.
 - Refined engine audio with an audio-only virtual Bullet RPM curve, a phase-aligned throttle-load exhaust layer (`LoadLoop`), smooth deceleration, and a brief `0.25s` mechanical shutdown settle when switching ignition off (`ShutdownSound`), while preserving the existing exhaust thump and self-start sound.
 - Added a procedural Bullet 350 electric self-start audio sequence (relay click, starter motor cranking against compression, irregular catch pulses, and smooth transition into the idle thump) synchronized with startup vibration and `EngineStarting` state.
 - Added a functional ignition (`I`) and engine start (`Enter`) system: new rides start with ignition and engine off, electrical systems and dashboard backlighting follow ignition state, the green neutral telltale lights while stationary in neutral, and the Bullet idles with subtle single-cylinder vibration.

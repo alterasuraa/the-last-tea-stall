@@ -4,7 +4,7 @@
 use bevy::{asset::RenderAssetUsages, audio::Volume, mesh::PrimitiveTopology, prelude::*};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
-use super::{Bike, PowerState, ROAD_END, stall::Arrival};
+use super::{Bike, IndicatorSide, PowerState, ROAD_END, stall::Arrival};
 
 pub(super) const KMH_PER_MPS: f32 = 3.6;
 pub(super) const SAMPLE_RATE: u32 = 24_000;
@@ -16,6 +16,13 @@ const SHIFT_CUT_SECONDS: f32 = 0.23;
 const IDLE_RPM: f32 = 760.0;
 const MAX_RPM: f32 = 3_400.0;
 const SHUTDOWN_DURATION: f32 = 0.25;
+
+// Centralized Stage 2 mechanical & environmental riding audio gains / timings.
+const INDICATOR_TICK_VOLUME: f32 = 0.07;
+const SWITCH_CLICK_VOLUME: f32 = 0.16;
+const HORN_VOLUME: f32 = 0.14;
+const BUMP_MAX_VOLUME: f32 = 0.42;
+const BUMP_COOLDOWN_SECONDS: f32 = 0.16;
 
 #[derive(Default)]
 pub(super) struct Gearbox {
@@ -222,7 +229,11 @@ mod tests {
             bump: handle.clone(),
             shift: handle.clone(),
             starter: handle.clone(),
-            shutdown: handle,
+            shutdown: handle.clone(),
+            tick_on: handle.clone(),
+            tick_off: handle.clone(),
+            ignition_click: handle.clone(),
+            switch_click: handle,
         });
         world.insert_resource(crate::menu::Menu::default());
         world.insert_resource(Time::<()>::default());
@@ -278,11 +289,12 @@ mod tests {
 #[derive(Component)]
 pub(super) struct PotholeMarker(usize);
 
-#[derive(Component)]
-pub(super) struct EngineLoop;
-
-#[derive(Component)]
-pub(super) struct LoadLoop;
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoopChannel {
+    Engine,
+    Load,
+    Horn,
+}
 
 #[derive(Component)]
 pub(super) struct StarterSound;
@@ -299,6 +311,10 @@ pub(super) struct RideSounds {
     shift: Handle<AudioSource>,
     starter: Handle<AudioSource>,
     shutdown: Handle<AudioSource>,
+    tick_on: Handle<AudioSource>,
+    tick_off: Handle<AudioSource>,
+    ignition_click: Handle<AudioSource>,
+    switch_click: Handle<AudioSource>,
 }
 
 pub(super) fn setup(
@@ -364,11 +380,7 @@ pub(super) fn setup(
         attack * tail * (-31.0 * t).exp() * (thump + crack)
     }));
 
-    let bump = audio.add(make_wav(SAMPLE_RATE / 8, |sample| {
-        let t = sample as f32 / SAMPLE_RATE as f32;
-        let attack = (t / 0.003).min(1.0);
-        attack * (-46.0 * t).exp() * (0.7 * tone(55.0, t) + 0.3 * tone(118.0, t))
-    }));
+    let bump = audio.add(suspension_bump_sound());
 
     let shift = audio.add(make_wav(SAMPLE_RATE / 16, |sample| {
         let t = sample as f32 / SAMPLE_RATE as f32;
@@ -388,22 +400,32 @@ pub(super) fn setup(
 
     let starter = audio.add(starter_sound());
     let shutdown = audio.add(shutdown_sound());
+    let horn = audio.add(horn_sound());
+    let tick_on = audio.add(relay_tick_sound(true));
+    let tick_off = audio.add(relay_tick_sound(false));
+    let ignition_click = audio.add(switch_click_sound(true));
+    let switch_click = audio.add(switch_click_sound(false));
 
-    commands.spawn((
-        EngineLoop,
-        AudioPlayer::new(engine),
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
-    ));
-    commands.spawn((
-        LoadLoop,
-        AudioPlayer::new(engine_load),
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
-    ));
+    for (channel, source) in [
+        (LoopChannel::Engine, engine),
+        (LoopChannel::Load, engine_load),
+        (LoopChannel::Horn, horn),
+    ] {
+        commands.spawn((
+            channel,
+            AudioPlayer::new(source),
+            PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+        ));
+    }
     commands.insert_resource(RideSounds {
         bump,
         shift,
         starter,
         shutdown,
+        tick_on,
+        tick_off,
+        ignition_click,
+        switch_click,
     });
 
     commands.spawn((
@@ -526,15 +548,6 @@ fn pothole_mesh(seed: f32) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
-impl RideSounds {
-    pub(super) fn play_bump(&self, commands: &mut Commands) {
-        commands.spawn((
-            AudioPlayer::new(self.bump.clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.45)),
-        ));
-    }
-}
-
 pub(super) struct EngineState {
     gear: usize,
     virtual_rpm: f32,
@@ -542,8 +555,15 @@ pub(super) struct EngineState {
     pitch: f32,
     volume: f32,
     load_volume: f32,
+    horn_volume: f32,
     starter_active: bool,
     was_running: bool,
+    last_ignition: Option<bool>,
+    last_high_beam: Option<bool>,
+    last_indicator: Option<Option<IndicatorSide>>,
+    last_indicator_lit: bool,
+    last_bump: u32,
+    bump_cooldown: f32,
 }
 
 impl Default for EngineState {
@@ -555,8 +575,15 @@ impl Default for EngineState {
             pitch: IDLE_RPM / 1000.0,
             volume: 0.0,
             load_volume: 0.0,
+            horn_volume: 0.0,
             starter_active: false,
             was_running: false,
+            last_ignition: None,
+            last_high_beam: None,
+            last_indicator: None,
+            last_indicator_lit: false,
+            last_bump: 0,
+            bump_cooldown: 0.0,
         }
     }
 }
@@ -578,8 +605,7 @@ pub(super) fn update_engine(
     keys: Res<ButtonInput<KeyCode>>,
     arrival: Res<Arrival>,
     bikes: Query<&Bike>,
-    mut engines: Query<&mut AudioSink, (With<EngineLoop>, Without<LoadLoop>)>,
-    mut load_loops: Query<&mut AudioSink, (With<LoadLoop>, Without<EngineLoop>)>,
+    mut loops: Query<(&LoopChannel, &mut AudioSink)>,
     starters: Query<Entity, (With<StarterSound>, Without<ShutdownSound>)>,
     shutdowns: Query<Entity, (With<ShutdownSound>, Without<StarterSound>)>,
     mut displays: Query<&mut Text, With<GearDisplay>>,
@@ -589,6 +615,9 @@ pub(super) fn update_engine(
     let Ok(bike) = bikes.single() else {
         return;
     };
+
+    let dt = time.delta_secs().min(0.05);
+    state.bump_cooldown = (state.bump_cooldown - dt).max(0.0);
 
     let restarting = keys.just_pressed(KeyCode::KeyR) || menu.restart;
     if restarting {
@@ -626,6 +655,76 @@ pub(super) fn update_engine(
     }
     state.was_running = bike.engine_running();
 
+    // Mechanical switch clicks (only on valid transitions after initial frame).
+    let ignition_on = bike.ignition_on();
+    if let Some(prev_ign) = state.last_ignition
+        && prev_ign != ignition_on
+        && !restarting
+    {
+        commands.spawn((
+            AudioPlayer::new(sounds.ignition_click.clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(SWITCH_CLICK_VOLUME)),
+        ));
+    }
+    state.last_ignition = Some(ignition_on);
+
+    if let Some(prev_hb) = state.last_high_beam
+        && prev_hb != bike.high_beam
+        && ignition_on
+        && !restarting
+    {
+        commands.spawn((
+            AudioPlayer::new(sounds.switch_click.clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(SWITCH_CLICK_VOLUME * 0.85)),
+        ));
+    }
+    state.last_high_beam = Some(bike.high_beam);
+
+    let indicator_lit = bike.indicator_lit();
+    if !restarting
+        && let Some(prev_ind) = state.last_indicator
+    {
+        let ind_changed = prev_ind != bike.indicator;
+        if ind_changed && ignition_on {
+            commands.spawn((
+                AudioPlayer::new(sounds.switch_click.clone()),
+                PlaybackSettings::DESPAWN
+                    .with_volume(Volume::Linear(SWITCH_CLICK_VOLUME * 0.85)),
+            ));
+        }
+        if bike.indicator.is_some()
+            && ignition_on
+            && ((ind_changed && indicator_lit) || (!ind_changed && indicator_lit != state.last_indicator_lit))
+        {
+            let tick = if indicator_lit {
+                sounds.tick_on.clone()
+            } else {
+                sounds.tick_off.clone()
+            };
+            commands.spawn((
+                AudioPlayer::new(tick),
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(INDICATOR_TICK_VOLUME)),
+            ));
+        }
+    }
+    state.last_indicator = Some(bike.indicator);
+    state.last_indicator_lit = indicator_lit;
+
+    // Suspension / pothole impacts with cooldown and severity/speed scaling.
+    if bike.bump_count != state.last_bump {
+        state.last_bump = bike.bump_count;
+        if !restarting && state.bump_cooldown <= 0.0 {
+            let speed_scale = 0.35 + 0.65 * (bike.speed / 22.0).clamp(0.0, 1.0);
+            let vol = (BUMP_MAX_VOLUME * bike.bump_severity.clamp(0.3, 1.0) * speed_scale)
+                .clamp(0.08, BUMP_MAX_VOLUME);
+            commands.spawn((
+                AudioPlayer::new(sounds.bump.clone()),
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(vol)),
+            ));
+            state.bump_cooldown = BUMP_COOLDOWN_SECONDS;
+        }
+    }
+
     let gearbox = &bike.gearbox;
     let shifting = gearbox.cut_remaining > 0.0;
     if shifting && gearbox.gear > state.gear && !arrival.finished {
@@ -636,7 +735,6 @@ pub(super) fn update_engine(
     }
     state.gear = gearbox.gear;
 
-    let dt = time.delta_secs().min(0.05);
     let target_load =
         if bike.engine_running() && !arrival.finished && keys.pressed(KeyCode::KeyW) && !keys.pressed(KeyCode::KeyS) {
             1.0
@@ -670,6 +768,14 @@ pub(super) fn update_engine(
         (base * cut, 0.11 * state.load * cut)
     };
 
+    let target_horn = if ignition_on && !arrival.finished && keys.pressed(KeyCode::KeyB) {
+        HORN_VOLUME
+    } else {
+        0.0
+    };
+    let horn_rate = if target_horn > state.horn_volume { 55.0 } else { 45.0 };
+    state.horn_volume += (target_horn - state.horn_volume) * (1.0 - (-horn_rate * dt).exp());
+
     let pitch_rate = 8.0;
     let volume_rate = if !bike.engine_running() { 11.0 } else { 12.0 };
     state.pitch += (target_pitch - state.pitch) * (1.0 - (-pitch_rate * dt).exp());
@@ -677,13 +783,18 @@ pub(super) fn update_engine(
     state.load_volume += (target_load_volume - state.load_volume) * (1.0 - (-volume_rate * dt).exp());
 
     let pitch = state.pitch.max(0.75);
-    if let Ok(mut sink) = engines.single_mut() {
-        sink.set_speed(pitch);
-        sink.set_volume(Volume::Linear(state.volume));
-    }
-    if let Ok(mut sink) = load_loops.single_mut() {
-        sink.set_speed(pitch);
-        sink.set_volume(Volume::Linear(state.load_volume));
+    for (channel, mut sink) in &mut loops {
+        match channel {
+            LoopChannel::Engine => {
+                sink.set_speed(pitch);
+                sink.set_volume(Volume::Linear(state.volume));
+            }
+            LoopChannel::Load => {
+                sink.set_speed(pitch);
+                sink.set_volume(Volume::Linear(state.load_volume));
+            }
+            LoopChannel::Horn => sink.set_volume(Volume::Linear(state.horn_volume)),
+        }
     }
 
     if let Ok(mut display) = displays.single_mut() {
@@ -789,6 +900,73 @@ fn shutdown_sound() -> AudioSource {
         let settle = 0.14 * (-16.0 * t).exp() * (lp_mid - lp_low);
 
         (tail * (p1 + p2 + settle) * 0.80).clamp(-0.85, 0.85)
+    })
+}
+
+fn suspension_bump_sound() -> AudioSource {
+    let count = SAMPLE_RATE * 13 / 100;
+    let mut rng = StdRng::seed_from_u64(354);
+    let mut lp = 0.0_f32;
+    make_wav(count, |sample| {
+        let t = sample as f32 / SAMPLE_RATE as f32;
+        let white = rng.random_range(-1.0_f32..1.0);
+        lp += (white - lp) * 0.09;
+        let attack = (t / 0.004).min(1.0);
+        let thud = 0.65 * tone(52.0, t) + 0.25 * tone(104.0, t) + 0.20 * lp;
+        (attack * (-38.0 * t).exp() * thud).clamp(-0.90, 0.90)
+    })
+}
+
+fn horn_sound() -> AudioSource {
+    // 395 Hz completes an exact integer number of cycles in 1.0 s for click-free looping.
+    make_wav(SAMPLE_RATE, |sample| {
+        let t = sample as f32 / SAMPLE_RATE as f32;
+        let raw = 0.56 * tone(395.0, t)
+            + 0.24 * tone(790.0, t)
+            + 0.14 * tone(1185.0, t)
+            + 0.06 * tone(1580.0, t);
+        (raw * 0.72).clamp(-0.85, 0.85)
+    })
+}
+
+fn relay_tick_sound(on_phase: bool) -> AudioSource {
+    let count = SAMPLE_RATE * 24 / 1000;
+    let mut rng = StdRng::seed_from_u64(if on_phase { 355 } else { 356 });
+    let mut lp = 0.0_f32;
+    let (hi, lo, gain) = if on_phase {
+        (1150.0, 380.0, 0.75)
+    } else {
+        (880.0, 310.0, 0.58)
+    };
+    make_wav(count, |sample| {
+        let t = sample as f32 / SAMPLE_RATE as f32;
+        let white = rng.random_range(-1.0_f32..1.0);
+        lp += (white - lp) * 0.25;
+        let env = (t / 0.0007).min(1.0) * (-230.0 * t).exp();
+        let click = 0.45 * tone(hi, t) + 0.35 * tone(lo, t) + 0.20 * lp;
+        (gain * env * click).clamp(-0.85, 0.85)
+    })
+}
+
+fn switch_click_sound(ignition: bool) -> AudioSource {
+    let count = if ignition {
+        SAMPLE_RATE * 28 / 1000
+    } else {
+        SAMPLE_RATE * 18 / 1000
+    };
+    let mut rng = StdRng::seed_from_u64(if ignition { 357 } else { 358 });
+    let mut lp = 0.0_f32;
+    let (hi, lo, decay) = if ignition {
+        (780.0, 320.0, 175.0)
+    } else {
+        (1350.0, 540.0, 260.0)
+    };
+    make_wav(count, |sample| {
+        let t = sample as f32 / SAMPLE_RATE as f32;
+        let white = rng.random_range(-1.0_f32..1.0);
+        lp += (white - lp) * 0.22;
+        let env = (t / 0.0006).min(1.0) * (-decay * t).exp();
+        (0.70 * env * (0.42 * tone(hi, t) + 0.38 * tone(lo, t) + 0.20 * lp)).clamp(-0.85, 0.85)
     })
 }
 

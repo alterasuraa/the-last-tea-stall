@@ -9,7 +9,7 @@ use bevy::post_process::{
 use bevy::prelude::*;
 
 use super::{
-    Bike,
+    Bike, IndicatorSide,
     bike_model::{
         LampMaterials, ModelParts, SPEEDO_MAX_KMH, SPEEDO_PIVOT, SPEEDO_START_ANGLE, SPEEDO_SWEEP,
         SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, dial_colors, digit_mask, fork_angle,
@@ -27,7 +27,6 @@ const RIDING_FOCUS_DISTANCE: f32 = 8.0;
 const RIDING_APERTURE: f32 = 0.70;
 const BUMP_DURATION: f32 = 0.48;
 const START_VIBRATION_DURATION: f32 = 0.42;
-const INDICATOR_PERIOD: f32 = 60.0 / 90.0;
 
 #[derive(Component)]
 pub(super) enum MotionPart {
@@ -36,12 +35,6 @@ pub(super) enum MotionPart {
     Steering,
     SpeedoNeedle,
     Wheel,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum IndicatorSide {
-    Left,
-    Right,
 }
 
 #[derive(Component)]
@@ -203,8 +196,6 @@ pub(super) struct MotionState {
     speed_effect: f32,
     tank_camera: bool,
     tank_blend: f32,
-    indicator: Option<IndicatorSide>,
-    indicator_timer: f32,
     last_tail_state: Option<(bool, bool)>,
     last_headlight_state: Option<(bool, bool)>,
     last_ignition: Option<bool>,
@@ -231,8 +222,6 @@ impl Default for MotionState {
             speed_effect: 0.0,
             tank_camera: false,
             tank_blend: 0.0,
-            indicator: None,
-            indicator_timer: 0.0,
             last_tail_state: None,
             last_headlight_state: None,
             last_ignition: None,
@@ -307,33 +296,7 @@ pub(super) fn animate(
         state.tank_camera = !state.tank_camera;
     }
     let ignition_on = bike.ignition_on();
-    if !ignition_on {
-        state.indicator = None;
-        state.indicator_timer = 0.0;
-    } else if !arrival.finished {
-        if keys.just_pressed(KeyCode::KeyQ) {
-            state.indicator = if state.indicator == Some(IndicatorSide::Left) {
-                None
-            } else {
-                Some(IndicatorSide::Left)
-            };
-            state.indicator_timer = 0.0;
-        } else if keys.just_pressed(KeyCode::KeyE) {
-            state.indicator = if state.indicator == Some(IndicatorSide::Right) {
-                None
-            } else {
-                Some(IndicatorSide::Right)
-            };
-            state.indicator_timer = 0.0;
-        }
-    }
-    if state.indicator.is_some() {
-        state.indicator_timer = (state.indicator_timer + dt) % INDICATOR_PERIOD;
-    } else {
-        state.indicator_timer = 0.0;
-    }
-    let indicator_lit =
-        ignition_on && state.indicator.is_some() && state.indicator_timer < INDICATOR_PERIOD * 0.5;
+    let indicator_lit = bike.indicator_lit();
 
     let tail_state = (ignition_on, bike.braking);
     if state.last_tail_state != Some(tail_state) {
@@ -355,10 +318,10 @@ pub(super) fn animate(
         }
     }
 
-    if state.last_indicator_lit != Some((state.indicator, indicator_lit)) {
-        state.last_indicator_lit = Some((state.indicator, indicator_lit));
-        let left_lit = indicator_lit && state.indicator == Some(IndicatorSide::Left);
-        let right_lit = indicator_lit && state.indicator == Some(IndicatorSide::Right);
+    if state.last_indicator_lit != Some((bike.indicator, indicator_lit)) {
+        state.last_indicator_lit = Some((bike.indicator, indicator_lit));
+        let left_lit = indicator_lit && bike.indicator == Some(IndicatorSide::Left);
+        let right_lit = indicator_lit && bike.indicator == Some(IndicatorSide::Right);
         for (handle, lit) in [
             (&lamps.left_indicator, left_lit),
             (&lamps.right_indicator, right_lit),

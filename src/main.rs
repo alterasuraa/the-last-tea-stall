@@ -22,6 +22,13 @@ const LEFT_EDGE: f32 = -3.5;
 const SHOULDER_SPEED: f32 = 1.5;
 pub(crate) const ENGINE_CATCH_TIME: f32 = 0.40;
 pub(crate) const ENGINE_START_DURATION: f32 = 0.60;
+pub(crate) const INDICATOR_PERIOD: f32 = 60.0 / 90.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum IndicatorSide {
+    Left,
+    Right,
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(crate) enum PowerState {
@@ -43,8 +50,11 @@ struct Bike {
     start_elapsed: f32,
     catch_triggered: bool,
     drive_demand: bool,
+    indicator: Option<IndicatorSide>,
+    indicator_timer: f32,
     start_pulse: u32,
     bump_count: u32,
+    bump_severity: f32,
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
 }
@@ -62,6 +72,25 @@ impl Bike {
         self.ignition_on() && self.speed <= 0.05 && !self.drive_demand
     }
 
+    pub(crate) fn indicator_lit(&self) -> bool {
+        self.ignition_on()
+            && self.indicator.is_some()
+            && self.indicator_timer < INDICATOR_PERIOD * 0.5
+    }
+
+    pub(crate) fn toggle_indicator(&mut self, side: IndicatorSide) -> bool {
+        if !self.ignition_on() {
+            return false;
+        }
+        self.indicator = if self.indicator == Some(side) {
+            None
+        } else {
+            Some(side)
+        };
+        self.indicator_timer = 0.0;
+        true
+    }
+
     pub(crate) fn toggle_ignition(&mut self) {
         if self.ignition_on() {
             self.power = PowerState::IgnitionOff;
@@ -69,6 +98,8 @@ impl Bike {
             self.catch_triggered = false;
             self.high_beam = false;
             self.drive_demand = false;
+            self.indicator = None;
+            self.indicator_timer = 0.0;
         } else {
             self.power = PowerState::IgnitionOnEngineOff;
             self.high_beam = false;
@@ -228,13 +259,11 @@ fn setup(
 
 fn ride(
     menu: Res<menu::Menu>,
-    mut commands: Commands,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut bikes: Query<(&mut Bike, &mut Transform)>,
     mut arrival: ResMut<stall::Arrival>,
     mut potholes: ResMut<ride_fx::Potholes>,
-    sounds: Res<ride_fx::RideSounds>,
     mut weather: ResMut<weather::Weather>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -264,6 +293,16 @@ fn ride(
         bike.advance_startup(dt);
         if keys.just_pressed(KeyCode::KeyH) && bike.ignition_on() {
             bike.high_beam = !bike.high_beam;
+        }
+        if keys.just_pressed(KeyCode::KeyQ) {
+            bike.toggle_indicator(IndicatorSide::Left);
+        } else if keys.just_pressed(KeyCode::KeyE) {
+            bike.toggle_indicator(IndicatorSide::Right);
+        }
+        if bike.ignition_on() && bike.indicator.is_some() {
+            bike.indicator_timer = (bike.indicator_timer + dt) % INDICATOR_PERIOD;
+        } else {
+            bike.indicator_timer = 0.0;
         }
 
         let braking = keys.pressed(KeyCode::KeyS);
@@ -300,9 +339,10 @@ fn ride(
         );
         for hazard in &potholes.0 {
             if hazard.crosses(old_position, new_position) {
-                bike.speed *= hazard.speed_retention();
+                let retention = hazard.speed_retention();
+                bike.speed *= retention;
                 bike.bump_count = bike.bump_count.wrapping_add(1);
-                sounds.play_bump(&mut commands);
+                bike.bump_severity = if retention > 0.7 { 0.45 } else { 1.0 };
             }
         }
 
