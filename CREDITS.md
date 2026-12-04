@@ -1,0 +1,16 @@
+# Credits
+
+## Project
+- **The Last Tea Stall** — Copyright (C) 2026 alterasuraa ([alterasuraa/the-last-tea-stall](https://github.com/alterasuraa/the-last-tea-stall))
+
+## Core Open-Source Technologies
+- **Bevy Engine** (`0.20.1`) — Rendering, ECS, windowing, audio, and UI framework (`MIT OR Apache-2.0`)
+- **winit** (`0.30.13`) — Cross-platform windowing and native icon integration (`Apache-2.0`)
+- **rand** (`0.9.2`) — Procedural variation for road hazards, weather, and scenery (`MIT OR Apache-2.0`)
+- **winresource** (`0.1.34`) — Windows executable icon resource embedding (`MIT`)
+
+See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the complete list of third-party crates and licensing notices.
+
+## Assets
+- All 3D meshes, materials, and 24 kHz mono WAV audio are procedurally generated in Rust code.
+- Application icon files (`assets/icon.ico` and `assets/icon.png`) were AI-generated specifically for this project using ChatGPT and are embedded at compile time for executable and window branding.

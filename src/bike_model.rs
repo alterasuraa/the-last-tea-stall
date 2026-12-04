@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 alterasuraa
+
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 use bevy::math::VectorSpace;

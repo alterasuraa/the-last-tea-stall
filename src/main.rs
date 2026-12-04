@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 alterasuraa
+
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod bike_model;
 mod bike_motion;

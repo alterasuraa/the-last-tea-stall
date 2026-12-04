@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 alterasuraa
+
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::post_process::{
     dof::{DepthOfField, DepthOfFieldMode},

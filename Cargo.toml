@@ -2,6 +2,10 @@
 name = "last-tea-stall"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
+description = "An atmospheric, minimalist nighttime motorcycle ride through rural South India."
+repository = "https://github.com/alterasuraa/the-last-tea-stall"
+readme = "README.md"
 
 [dependencies]
 bevy = { version = "=0.20.1", features = ["wav"] }

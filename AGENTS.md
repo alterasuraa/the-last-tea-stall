@@ -67,6 +67,8 @@ Run from the repository root:
   - Do **not** refactor working modules, rename public/internal APIs unnecessarily, or alter unrelated systems.
   - Keep changes local and consistent with existing Bevy ECS patterns and Rust 2024 idioms in the codebase.
 - **Verification & Changelog**:
+  - Include `// SPDX-License-Identifier: GPL-3.0-only` at the top of any new Rust source file.
+  - Include `LICENSE` and `THIRD_PARTY_LICENSES.md` in any future binary release packages.
   - Update `CHANGELOG.md` under `## Unreleased` for any meaningful gameplay, visual, or audio changes.
   - Run `cargo check` (and `cargo test` when touching physics, track math, hazards, or weather logic) after implementation and before finishing.
   - Preserve existing uncommitted changes. Never revert

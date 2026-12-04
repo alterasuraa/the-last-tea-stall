@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 alterasuraa
+
 use bevy::prelude::*;
 
 use crate::track::{self, BRIDGE_CENTER, BRIDGE_HALF_LENGTH};

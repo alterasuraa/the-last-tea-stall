@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 alterasuraa
+
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
