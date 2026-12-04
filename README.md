@@ -35,6 +35,7 @@ Grab the archive for your platform from [the Alpha 2 release](https://github.com
 | A / D | Steer |
 | Q / E | Left / Right turn indicator |
 | H | Toggle high/low beam |
+| F | Toggle auxiliary fog lights |
 | B | Horn |
 | C | Toggle tank camera |
 | Esc | Pause |

@@ -7,6 +7,7 @@ use bevy::math::VectorSpace;
 
 pub(super) const WHEEL_RADIUS: f32 = 0.322;
 pub(super) const STEERING_PIVOT: Vec3 = Vec3::new(0.0, 0.99, -0.52);
+pub(super) const AUX_FOG_MOUNT: Vec3 = Vec3::new(0.190, 0.845, -0.635);
 pub(super) const SPEEDO_PIVOT: Vec3 = Vec3::new(0.0, 1.135, -0.515);
 pub(super) const SPEEDO_TILT: f32 = 0.85;
 const FRONT_AXLE: Vec3 = Vec3::new(0.0, WHEEL_RADIUS, -0.75);
@@ -110,6 +111,28 @@ pub(super) fn high_beam_telltale_colors(active: bool) -> (Color, LinearRgba) {
     }
 }
 
+pub(super) fn fog_lens_colors(active: bool) -> (Color, LinearRgba) {
+    if active {
+        (
+            Color::srgb(0.98, 0.92, 0.78),
+            LinearRgba::rgb(4.2, 3.4, 2.1),
+        )
+    } else {
+        (Color::srgb(0.18, 0.18, 0.17), LinearRgba::ZERO)
+    }
+}
+
+pub(super) fn fog_telltale_colors(active: bool) -> (Color, LinearRgba) {
+    if active {
+        (
+            Color::srgb(0.14, 0.88, 0.36),
+            LinearRgba::rgb(0.18, 1.8, 0.42),
+        )
+    } else {
+        (Color::srgb(0.08, 0.34, 0.16), LinearRgba::ZERO)
+    }
+}
+
 pub(super) type ModelPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform);
 pub(super) type Wheel = (Vec3, Vec<ModelPart>);
 pub(super) type OdometerSegmentPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform, usize, u8);
@@ -122,6 +145,8 @@ pub(super) struct LampMaterials {
     pub(super) telltale_indicator: Handle<StandardMaterial>,
     pub(super) high_beam_telltale: Handle<StandardMaterial>,
     pub(super) neutral_telltale: Handle<StandardMaterial>,
+    pub(super) fog_lens: Handle<StandardMaterial>,
+    pub(super) fog_telltale: Handle<StandardMaterial>,
     pub(super) dial: Handle<StandardMaterial>,
     pub(super) odo_digit: Handle<StandardMaterial>,
 }
@@ -249,6 +274,21 @@ pub(super) fn build(
     let neutral_green = materials.add(StandardMaterial {
         base_color: n_base,
         emissive: n_emissive,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let (fl_base, fl_emissive) = fog_lens_colors(false);
+    let fog_lens = materials.add(StandardMaterial {
+        base_color: fl_base,
+        emissive: fl_emissive,
+        perceptual_roughness: 0.22,
+        reflectance: 0.65,
+        ..default()
+    });
+    let (ft_base, ft_emissive) = fog_telltale_colors(false);
+    let fog_telltale = materials.add(StandardMaterial {
+        base_color: ft_base,
+        emissive: ft_emissive,
         perceptual_roughness: 0.45,
         ..default()
     });
@@ -621,6 +661,52 @@ pub(super) fn build(
     spawn_indicator(false, -1.0, &left_indicator);
     spawn_indicator(false, 1.0, &right_indicator);
 
+    // Compact aftermarket 2x2 LED auxiliary fog lamps mounted symmetrically below the front indicators.
+    for side in [-1.0_f32, 1.0] {
+        let mount = Vec3::new(side * AUX_FOG_MOUNT.x, AUX_FOG_MOUNT.y, AUX_FOG_MOUNT.z);
+        let stalk_start = Vec3::new(side * 0.105, 0.865, -0.595);
+        let stalk_end = Vec3::new(mount.x, 0.865, mount.z);
+        let mut emit_front = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, mut pose: Transform| {
+            pose.translation -= STEERING_PIVOT;
+            front_end.push((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), pose));
+        };
+        emit_front(&rod, &metal, tube(stalk_start, stalk_end, 0.011));
+        emit_front(
+            &block,
+            &metal,
+            at(mount.x, 0.855, mount.z, 0.014, 0.026, 0.014),
+        );
+        // Rounded-square black housing.
+        emit_front(
+            &block,
+            &frame,
+            at(mount.x, mount.y, mount.z, 0.056, 0.056, 0.044),
+        );
+        for cx in [-0.024_f32, 0.024] {
+            for cy in [-0.024_f32, 0.024] {
+                emit_front(
+                    &rod,
+                    &frame,
+                    Transform::from_translation(mount + Vec3::new(cx, cy, 0.0))
+                        .with_rotation(forward_lens)
+                        .with_scale(Vec3::new(0.014, 0.044, 0.014)),
+                );
+            }
+        }
+        // 2x2 circular LED lens elements on the front face.
+        for dx in [-0.013_f32, 0.013] {
+            for dy in [-0.013_f32, 0.013] {
+                emit_front(
+                    &rod,
+                    &fog_lens,
+                    Transform::from_translation(mount + Vec3::new(dx, dy, -0.022))
+                        .with_rotation(forward_lens)
+                        .with_scale(Vec3::new(0.019, 0.006, 0.019)),
+                );
+            }
+        }
+    }
+
     // Vintage Royal Enfield Bullet analogue speedometer (0-160 km/h, odometer, 3 telltales).
     let speedo_tilt = Quat::from_rotation_x(SPEEDO_TILT);
     let mut speedo_part = |mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, local: Transform| {
@@ -739,6 +825,12 @@ pub(super) fn build(
         );
     }
 
+    // Green fog-light telltale to the upper-left of the bottom warning row.
+    speedo_part(&rod, &frame, at(-0.027, 0.0132, 0.0160, 0.0095, 0.0012, 0.0095));
+    speedo_part(&rod, &fog_telltale, at(-0.027, 0.0136, 0.0160, 0.0074, 0.0012, 0.0074));
+    speedo_part(&block, &dial, at(-0.0263, 0.0143, 0.0160, 0.0022, 0.0006, 0.0026));
+    speedo_part(&block, &dial, at(-0.0286, 0.0143, 0.0160, 0.0014, 0.0006, 0.0022));
+
     // Instrument glass cover over the dial, odometer, and needle.
     speedo_part(&rod, &glass, at(0.0, 0.0195, 0.0, 0.098, 0.0014, 0.098));
 
@@ -779,6 +871,8 @@ pub(super) fn build(
             telltale_indicator,
             high_beam_telltale: highbeam_blue,
             neutral_telltale: neutral_green,
+            fog_lens,
+            fog_telltale,
             dial,
             odo_digit,
         },

@@ -321,18 +321,18 @@ pub(super) fn setup(
     mut commands: Commands,
     potholes: Res<Potholes>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut road_materials: ResMut<Assets<crate::road_lighting::RoadBeamMaterial>>,
     mut audio: ResMut<Assets<AudioSource>>,
 ) {
     commands.spawn((
         Name::new("Broken asphalt around the potholes"),
         Mesh3d(meshes.add(broken_asphalt_mesh())),
-        MeshMaterial3d(materials.add(StandardMaterial {
+        MeshMaterial3d(road_materials.add(crate::road_lighting::road_material(StandardMaterial {
             base_color: Color::WHITE,
             perceptual_roughness: 0.92,
             reflectance: 0.15,
             ..default()
-        })),
+        }))),
         Transform::default(),
     ));
 
@@ -342,18 +342,18 @@ pub(super) fn setup(
         meshes.add(pothole_mesh(3.8)),
         meshes.add(pothole_mesh(5.2)),
     ];
-    let bump_surface = materials.add(StandardMaterial {
+    let bump_surface = road_materials.add(crate::road_lighting::road_material(StandardMaterial {
         base_color: Color::srgb(0.115, 0.110, 0.095),
         perceptual_roughness: 0.90,
         reflectance: 0.14,
         ..default()
-    });
-    let hole_surface = materials.add(StandardMaterial {
+    }));
+    let hole_surface = road_materials.add(crate::road_lighting::road_material(StandardMaterial {
         base_color: Color::srgb(0.13, 0.13, 0.15),
         perceptual_roughness: 0.92,
         reflectance: 0.10,
         ..default()
-    });
+    }));
 
     for (i, hazard) in potholes.0.iter().enumerate() {
         let surface = if hazard.profile == 0 {
@@ -560,6 +560,7 @@ pub(super) struct EngineState {
     was_running: bool,
     last_ignition: Option<bool>,
     last_high_beam: Option<bool>,
+    last_fog_lights: Option<bool>,
     last_indicator: Option<Option<IndicatorSide>>,
     last_indicator_lit: bool,
     last_bump: u32,
@@ -580,6 +581,7 @@ impl Default for EngineState {
             was_running: false,
             last_ignition: None,
             last_high_beam: None,
+            last_fog_lights: None,
             last_indicator: None,
             last_indicator_lit: false,
             last_bump: 0,
@@ -679,6 +681,18 @@ pub(super) fn update_engine(
         ));
     }
     state.last_high_beam = Some(bike.high_beam);
+
+    if let Some(prev_fog) = state.last_fog_lights
+        && prev_fog != bike.fog_lights
+        && ignition_on
+        && !restarting
+    {
+        commands.spawn((
+            AudioPlayer::new(sounds.switch_click.clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(SWITCH_CLICK_VOLUME * 0.85)),
+        ));
+    }
+    state.last_fog_lights = Some(bike.fog_lights);
 
     let indicator_lit = bike.indicator_lit();
     if !restarting

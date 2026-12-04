@@ -132,8 +132,8 @@ pub(super) fn render(
     weather: Res<Weather>,
     rig: Query<&Transform, (With<BikeRig>, Without<Drop>)>,
     headlight: Query<(&Transform, &SpotLight), (With<Headlight>, Without<Drop>)>,
-    asphalt: Query<&MeshMaterial3d<StandardMaterial>, (With<Asphalt>, Without<Drop>)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    asphalt: Query<&MeshMaterial3d<crate::road_lighting::RoadBeamMaterial>, (With<Asphalt>, Without<Drop>)>,
+    mut road_materials: ResMut<Assets<crate::road_lighting::RoadBeamMaterial>>,
     shades: Res<RainShades>,
     mut drops: Query<(
         &mut Drop,
@@ -144,9 +144,9 @@ pub(super) fn render(
 ) {
     if weather.is_changed()
         && let Ok(asphalt) = asphalt.single()
-        && let Some(mut material) = materials.get_mut(&asphalt.0)
+        && let Some(mut material) = road_materials.get_mut(&asphalt.0)
     {
-        asphalt_finish(&mut material, weather.wetness);
+        asphalt_finish(&mut material.base, weather.wetness);
     }
 
     let (Ok(rig), Ok((headlight, light))) = (rig.single(), headlight.single()) else {

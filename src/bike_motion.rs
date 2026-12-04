@@ -11,8 +11,9 @@ use bevy::prelude::*;
 use super::{
     Bike, IndicatorSide,
     bike_model::{
-        LampMaterials, ModelParts, SPEEDO_MAX_KMH, SPEEDO_PIVOT, SPEEDO_START_ANGLE, SPEEDO_SWEEP,
-        SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, dial_colors, digit_mask, fork_angle,
+        AUX_FOG_MOUNT, LampMaterials, ModelParts, SPEEDO_MAX_KMH, SPEEDO_PIVOT,
+        SPEEDO_START_ANGLE, SPEEDO_SWEEP, SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel,
+        dial_colors, digit_mask, fog_lens_colors, fog_telltale_colors, fork_angle,
         high_beam_telltale_colors, indicator_colors, neutral_telltale_colors, odo_digit_colors,
         tail_lamp_colors, telltale_colors,
     },
@@ -27,6 +28,45 @@ const RIDING_FOCUS_DISTANCE: f32 = 8.0;
 const RIDING_APERTURE: f32 = 0.70;
 const BUMP_DURATION: f32 = 0.48;
 const START_VIBRATION_DURATION: f32 = 0.42;
+
+pub(super) const AUX_FOG_COLOR: Color = Color::srgb(1.0, 0.90, 0.72);
+const AUX_FOG_INTENSITY: f32 = 3_000_000.0;
+const AUX_FOG_RANGE: f32 = 58.0;
+const AUX_FOG_INNER_ANGLE: f32 = 0.10;
+const AUX_FOG_OUTER_ANGLE: f32 = 0.20;
+const AUX_FOG_TARGET_X: f32 = 1.30;
+const AUX_FOG_TARGET_Z: f32 = -37.0;
+
+#[derive(Component)]
+pub(super) struct AuxFogLight(pub(super) f32);
+
+pub(super) fn aux_fog_spot_light() -> SpotLight {
+    SpotLight {
+        color: AUX_FOG_COLOR,
+        intensity: 0.0,
+        range: AUX_FOG_RANGE,
+        inner_angle: AUX_FOG_INNER_ANGLE,
+        outer_angle: AUX_FOG_OUTER_ANGLE,
+        shadow_maps_enabled: false,
+        ..default()
+    }
+}
+
+pub(super) fn aux_fog_transform(side: f32, lean: f32, steering_angle: f32, bump: f32) -> Transform {
+    let steer_axis = Vec3::new(0.0, 0.65, 0.23).normalize();
+    let steer_rot = Quat::from_axis_angle(steer_axis, steering_angle);
+    let emitter_local = Vec3::new(side * AUX_FOG_MOUNT.x, AUX_FOG_MOUNT.y, AUX_FOG_MOUNT.z - 0.030);
+    let origin = STEERING_PIVOT
+        + steer_rot * (emitter_local - STEERING_PIVOT)
+        + Vec3::Y * (-0.025 * bump);
+    let target_local = Vec3::new(side * AUX_FOG_TARGET_X, 0.0, AUX_FOG_TARGET_Z);
+    let steered_target = STEERING_PIVOT + steer_rot * (target_local - STEERING_PIVOT);
+    let target = Vec3::new(steered_target.x, 0.0, steered_target.z);
+    let mut pose = Transform::from_translation(origin).looking_at(target, Vec3::Y);
+    let bump_pitch = (0.05 * bump).clamp(-0.03, 0.02);
+    pose.rotation = Quat::from_rotation_z(lean) * pose.rotation * Quat::from_rotation_x(bump_pitch);
+    pose
+}
 
 #[derive(Component)]
 pub(super) enum MotionPart {
@@ -198,6 +238,7 @@ pub(super) struct MotionState {
     tank_blend: f32,
     last_tail_state: Option<(bool, bool)>,
     last_headlight_state: Option<(bool, bool)>,
+    last_fog_active: Option<bool>,
     last_ignition: Option<bool>,
     last_neutral: Option<bool>,
     last_indicator_lit: Option<(Option<IndicatorSide>, bool)>,
@@ -224,6 +265,7 @@ impl Default for MotionState {
             tank_blend: 0.0,
             last_tail_state: None,
             last_headlight_state: None,
+            last_fog_active: None,
             last_ignition: None,
             last_neutral: None,
             last_indicator_lit: None,
@@ -240,13 +282,17 @@ pub(super) fn animate(
     lamps: Res<LampMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     bikes: Query<&Bike>,
-    mut parts: Query<(&MotionPart, &mut Transform), (Without<Bike>, Without<ChaseCamera>)>,
+    mut parts: Query<
+        (&MotionPart, &mut Transform),
+        (Without<Bike>, Without<ChaseCamera>, Without<AuxFogLight>),
+    >,
     anchors: Query<
         &Transform,
         (
             Without<MotionPart>,
             Without<ChaseCamera>,
             Without<crate::weather::Headlight>,
+            Without<AuxFogLight>,
         ),
     >,
     mut cameras: Query<
@@ -268,6 +314,16 @@ pub(super) fn animate(
             Without<MotionPart>,
             Without<ChaseCamera>,
             Without<Bike>,
+            Without<AuxFogLight>,
+        ),
+    >,
+    mut fog_lights: Query<
+        (&AuxFogLight, &mut SpotLight, &mut Transform),
+        (
+            Without<MotionPart>,
+            Without<ChaseCamera>,
+            Without<Bike>,
+            Without<crate::weather::Headlight>,
         ),
     >,
     mut odometer: Query<(&OdometerSegment, &mut Visibility)>,
@@ -360,6 +416,28 @@ pub(super) fn animate(
             spot.range = spec.range;
             spot.inner_angle = spec.inner_angle;
             spot.outer_angle = spec.outer_angle;
+        }
+    }
+
+    let fog_active = ignition_on && bike.fog_lights;
+    if state.last_fog_active != Some(fog_active) {
+        state.last_fog_active = Some(fog_active);
+        let (lens_base, lens_emissive) = fog_lens_colors(fog_active);
+        if let Some(mut mat) = materials.get_mut(&lamps.fog_lens) {
+            mat.base_color = lens_base;
+            mat.emissive = lens_emissive;
+        }
+        let (ft_base, ft_emissive) = fog_telltale_colors(fog_active);
+        if let Some(mut mat) = materials.get_mut(&lamps.fog_telltale) {
+            mat.base_color = ft_base;
+            mat.emissive = ft_emissive;
+        }
+        let intensity = if fog_active { AUX_FOG_INTENSITY } else { 0.0 };
+        for (_, mut spot, _) in &mut fog_lights {
+            spot.intensity = intensity;
+            spot.range = AUX_FOG_RANGE;
+            spot.inner_angle = AUX_FOG_INNER_ANGLE;
+            spot.outer_angle = AUX_FOG_OUTER_ANGLE;
         }
     }
 
@@ -515,6 +593,9 @@ pub(super) fn animate(
             * Quat::from_rotation_x(0.08 * bump);
         *pose = base;
     }
+    for (fog, _, mut pose) in &mut fog_lights {
+        *pose = aux_fog_transform(fog.0, state.lean, state.steering_angle, bump);
+    }
 
     // Smooth in world space so lane changes and the curve both create some lag.
     // Limit the lag in local space so braking cannot bring the camera into the bike.
@@ -623,6 +704,7 @@ fn beam_spec(high_beam: bool) -> BeamSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::VectorSpace;
 
     #[test]
     fn high_beam_reaches_farther_with_a_narrower_higher_cone() {
@@ -679,5 +761,101 @@ mod tests {
         let (_, n_on) = neutral_telltale_colors(true);
         assert_eq!(n_off.green, 0.0);
         assert!(n_on.green > n_on.red);
+
+        let (_, fl_off) = fog_lens_colors(false);
+        let (_, fl_on) = fog_lens_colors(true);
+        assert_eq!(fl_off.red, 0.0);
+        assert!(fl_on.red > 0.0 && fl_on.green > 0.0);
+
+        let (_, ft_off) = fog_telltale_colors(false);
+        let (_, ft_on) = fog_telltale_colors(true);
+        assert_eq!(ft_off.green, 0.0);
+        assert!(ft_on.green > ft_on.red);
+    }
+
+    #[test]
+    fn fog_lights_drive_spotlights_telltale_and_lens_materials() {
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let parts = crate::bike_model::build(&mut meshes, &mut materials);
+        let lamps = parts.lamps;
+        let fog_lens_handle = lamps.fog_lens.clone();
+        let fog_telltale_handle = lamps.fog_telltale.clone();
+
+        world.insert_resource(crate::menu::Menu::default());
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(crate::stall::Arrival::default());
+        world.insert_resource(lamps);
+        world.insert_resource(materials);
+
+        let bike_entity = world
+            .spawn(Bike {
+                power: crate::PowerState::IgnitionOnEngineOff,
+                fog_lights: false,
+                ..default()
+            })
+            .id();
+        let rig_entity = world.spawn((Transform::default(), Visibility::default())).id();
+        world.entity_mut(rig_entity).with_children(|parent| {
+            parent.spawn((
+                ChaseCamera,
+                Camera3d::default(),
+                chase_focus(),
+                MotionBlur::default(),
+                Transform::default(),
+            ));
+            for side in [-1.0_f32, 1.0] {
+                parent.spawn((
+                    AuxFogLight(side),
+                    aux_fog_spot_light(),
+                    aux_fog_transform(side, 0.0, 0.0, 0.0),
+                ));
+            }
+        });
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(animate);
+        schedule
+            .initialize(&mut world)
+            .expect("animate schedule must initialize without B0001 conflicts");
+
+        // Initially off: SpotLights have 0 intensity, emissive off.
+        schedule.run(&mut world);
+        for (_, spot, _) in world.query::<(&AuxFogLight, &SpotLight, &Transform)>().iter(&world) {
+            assert_eq!(spot.intensity, 0.0);
+            assert!(!spot.shadow_maps_enabled);
+            assert_eq!(spot.range, AUX_FOG_RANGE);
+        }
+        let mats = world.resource::<Assets<StandardMaterial>>();
+        assert_eq!(mats.get(&fog_lens_handle).unwrap().emissive, LinearRgba::ZERO);
+        assert_eq!(
+            mats.get(&fog_telltale_handle).unwrap().emissive,
+            LinearRgba::ZERO
+        );
+
+        // Turn fog lights on with ignition on.
+        world.get_mut::<Bike>(bike_entity).unwrap().fog_lights = true;
+        schedule.run(&mut world);
+        for (_, spot, _) in world.query::<(&AuxFogLight, &SpotLight, &Transform)>().iter(&world) {
+            assert_eq!(spot.intensity, AUX_FOG_INTENSITY);
+        }
+        let mats = world.resource::<Assets<StandardMaterial>>();
+        assert!(mats.get(&fog_lens_handle).unwrap().emissive.red > 0.0);
+        assert!(mats.get(&fog_telltale_handle).unwrap().emissive.green > 0.0);
+
+        // Switch ignition off: SpotLights, lenses, and telltale extinguish.
+        world.get_mut::<Bike>(bike_entity).unwrap().power = crate::PowerState::IgnitionOff;
+        schedule.run(&mut world);
+        for (_, spot, _) in world.query::<(&AuxFogLight, &SpotLight, &Transform)>().iter(&world) {
+            assert_eq!(spot.intensity, 0.0);
+        }
+        let mats = world.resource::<Assets<StandardMaterial>>();
+        assert_eq!(mats.get(&fog_lens_handle).unwrap().emissive, LinearRgba::ZERO);
+        assert_eq!(
+            mats.get(&fog_telltale_handle).unwrap().emissive,
+            LinearRgba::ZERO
+        );
     }
 }

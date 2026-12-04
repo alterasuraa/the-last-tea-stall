@@ -8,6 +8,7 @@ mod env_audio;
 mod landmarks;
 mod menu;
 mod ride_fx;
+mod road_lighting;
 mod roadside;
 mod stall;
 mod track;
@@ -47,6 +48,7 @@ struct Bike {
     distance: f32,
     braking: bool,
     high_beam: bool,
+    fog_lights: bool,
     power: PowerState,
     start_elapsed: f32,
     catch_triggered: bool,
@@ -98,12 +100,23 @@ impl Bike {
             self.start_elapsed = 0.0;
             self.catch_triggered = false;
             self.high_beam = false;
+            self.fog_lights = false;
             self.drive_demand = false;
             self.indicator = None;
             self.indicator_timer = 0.0;
         } else {
             self.power = PowerState::IgnitionOnEngineOff;
             self.high_beam = false;
+            self.fog_lights = false;
+        }
+    }
+
+    pub(crate) fn toggle_fog_lights(&mut self) -> bool {
+        if self.ignition_on() {
+            self.fog_lights = !self.fog_lights;
+            true
+        } else {
+            false
         }
     }
 
@@ -147,6 +160,7 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(road_lighting::RoadBeamPlugin)
         .init_resource::<stall::Arrival>()
         .init_resource::<ride_fx::Potholes>()
         .init_resource::<weather::Weather>()
@@ -174,6 +188,7 @@ fn main() {
                 ride_fx::update_engine,
                 bike_motion::animate,
                 weather::render,
+                road_lighting::update_road_lighting,
                 stall::update_arrival,
                 stall::update_hint,
                 env_audio::update,
@@ -189,6 +204,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut road_materials: ResMut<Assets<road_lighting::RoadBeamMaterial>>,
     mut ambient: ResMut<GlobalAmbientLight>,
 ) {
     ambient.brightness = 35.0;
@@ -196,12 +212,14 @@ fn setup(
     commands.spawn((
         weather::Asphalt,
         Mesh3d(meshes.add(track::road_mesh(ROAD_END))),
-        MeshMaterial3d(materials.add(weather::asphalt_material())),
+        MeshMaterial3d(road_materials.add(road_lighting::road_material(weather::asphalt_material()))),
         Transform::default(),
     ));
 
     let stripe = meshes.add(Cuboid::new(0.12, 0.01, 1.8));
-    let paint = materials.add(Color::srgb(0.82, 0.76, 0.56));
+    let paint = road_materials.add(road_lighting::road_material(StandardMaterial::from_color(
+        Color::srgb(0.82, 0.76, 0.56),
+    )));
     for i in 0..=((-ROAD_END / 6.0) as usize) {
         commands.spawn((
             Mesh3d(stripe.clone()),
@@ -254,6 +272,13 @@ fn setup(
                 Transform::from_xyz(0.0, 0.85, -0.90)
                     .looking_at(Vec3::new(0.0, 0.0, -16.0), Vec3::Y),
             ));
+            for side in [-1.0_f32, 1.0] {
+                bike.spawn((
+                    bike_motion::AuxFogLight(side),
+                    bike_motion::aux_fog_spot_light(),
+                    bike_motion::aux_fog_transform(side, 0.0, 0.0, 0.0),
+                ));
+            }
         });
     if let Some(lamps) = lamps {
         commands.insert_resource(lamps);
@@ -296,6 +321,9 @@ fn ride(
         bike.advance_startup(dt);
         if keys.just_pressed(KeyCode::KeyH) && bike.ignition_on() {
             bike.high_beam = !bike.high_beam;
+        }
+        if keys.just_pressed(KeyCode::KeyF) {
+            bike.toggle_fog_lights();
         }
         if keys.just_pressed(KeyCode::KeyQ) {
             bike.toggle_indicator(IndicatorSide::Left);
@@ -585,5 +613,42 @@ mod tests {
         assert!(!bike.high_beam);
         assert!(!bike.neutral());
         assert_eq!(bike.speed, 5.0);
+    }
+
+    #[test]
+    fn fog_lights_require_ignition_stay_independent_and_reset_on_shutdown_and_replay() {
+        let mut bike = Bike::default();
+        assert!(!bike.fog_lights);
+
+        // F toggle with ignition off must do nothing.
+        assert!(!bike.toggle_fog_lights());
+        assert!(!bike.fog_lights);
+
+        // F toggle works with ignition on (even with engine off) and is independent of high_beam.
+        bike.toggle_ignition();
+        assert!(bike.ignition_on());
+        assert!(!bike.engine_running());
+        assert!(bike.toggle_fog_lights());
+        assert!(bike.fog_lights);
+        assert!(!bike.high_beam); // low beam + fog lights
+
+        bike.high_beam = true;
+        assert!(bike.high_beam && bike.fog_lights); // high beam + fog lights
+
+        assert!(bike.toggle_fog_lights());
+        assert!(!bike.fog_lights);
+        assert!(bike.high_beam);
+
+        assert!(bike.toggle_fog_lights());
+        assert!(bike.fog_lights);
+
+        // Ignition shutdown clears fog_lights.
+        bike.toggle_ignition();
+        assert!(!bike.ignition_on());
+        assert!(!bike.fog_lights);
+
+        // Replay resets Bike::default() with fog_lights off.
+        let replayed = Bike::default();
+        assert!(!replayed.fog_lights);
     }
 }
