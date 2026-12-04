@@ -20,6 +20,17 @@ const MAX_SPEED: f32 = 110.0 / ride_fx::KMH_PER_MPS;
 const BRAKE_RAMP_SECONDS: f32 = 0.18;
 const LEFT_EDGE: f32 = -3.5;
 const SHOULDER_SPEED: f32 = 1.5;
+pub(crate) const ENGINE_CATCH_TIME: f32 = 0.40;
+pub(crate) const ENGINE_START_DURATION: f32 = 0.60;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum PowerState {
+    #[default]
+    IgnitionOff,
+    IgnitionOnEngineOff,
+    EngineStarting,
+    EngineRunning,
+}
 
 #[derive(Component, Default)]
 struct Bike {
@@ -28,9 +39,66 @@ struct Bike {
     distance: f32,
     braking: bool,
     high_beam: bool,
+    power: PowerState,
+    start_elapsed: f32,
+    catch_triggered: bool,
+    drive_demand: bool,
+    start_pulse: u32,
     bump_count: u32,
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
+}
+
+impl Bike {
+    pub(crate) fn ignition_on(&self) -> bool {
+        self.power != PowerState::IgnitionOff
+    }
+
+    pub(crate) fn engine_running(&self) -> bool {
+        self.power == PowerState::EngineRunning
+    }
+
+    pub(crate) fn neutral(&self) -> bool {
+        self.ignition_on() && self.speed <= 0.05 && !self.drive_demand
+    }
+
+    pub(crate) fn toggle_ignition(&mut self) {
+        if self.ignition_on() {
+            self.power = PowerState::IgnitionOff;
+            self.start_elapsed = 0.0;
+            self.catch_triggered = false;
+            self.high_beam = false;
+            self.drive_demand = false;
+        } else {
+            self.power = PowerState::IgnitionOnEngineOff;
+            self.high_beam = false;
+        }
+    }
+
+    pub(crate) fn start_engine(&mut self) -> bool {
+        if self.power == PowerState::IgnitionOnEngineOff {
+            self.power = PowerState::EngineStarting;
+            self.start_elapsed = 0.0;
+            self.catch_triggered = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn advance_startup(&mut self, dt: f32) {
+        if self.power != PowerState::EngineStarting {
+            return;
+        }
+        self.start_elapsed += dt;
+        if !self.catch_triggered && self.start_elapsed >= ENGINE_CATCH_TIME {
+            self.catch_triggered = true;
+            self.start_pulse = self.start_pulse.wrapping_add(1);
+        }
+        if self.start_elapsed >= ENGINE_START_DURATION {
+            self.power = PowerState::EngineRunning;
+        }
+    }
 }
 
 #[derive(Component)]
@@ -143,7 +211,7 @@ fn setup(
                 weather::Headlight,
                 SpotLight {
                     color: weather::HALOGEN_COLOR,
-                    intensity: 3_600_000.0,
+                    intensity: 0.0,
                     range: 43.0,
                     inner_angle: 0.10,
                     outer_angle: 0.27,
@@ -183,16 +251,25 @@ fn ride(
 
         if arrival.finished {
             bike.braking = false;
+            bike.drive_demand = false;
             continue;
         }
 
-        if keys.just_pressed(KeyCode::KeyH) {
+        if keys.just_pressed(KeyCode::KeyI) {
+            bike.toggle_ignition();
+        }
+        if keys.just_pressed(KeyCode::Enter) {
+            bike.start_engine();
+        }
+        bike.advance_startup(dt);
+        if keys.just_pressed(KeyCode::KeyH) && bike.ignition_on() {
             bike.high_beam = !bike.high_beam;
         }
 
         let braking = keys.pressed(KeyCode::KeyS);
         bike.braking = braking;
-        let throttle = keys.pressed(KeyCode::KeyW) && !braking;
+        let throttle = keys.pressed(KeyCode::KeyW) && !braking && bike.engine_running();
+        bike.drive_demand = throttle;
         let speed = bike.speed;
         bike.gearbox.update(speed, throttle, dt);
 
@@ -402,5 +479,68 @@ mod tests {
     fn bike_defaults_to_low_beam_on_start_and_replay() {
         let bike = Bike::default();
         assert!(!bike.high_beam);
+        assert_eq!(bike.power, PowerState::IgnitionOff);
+        assert!(!bike.ignition_on());
+        assert!(!bike.engine_running());
+    }
+
+    #[test]
+    fn ignition_and_engine_state_transitions_and_throttle_gating() {
+        let mut bike = Bike::default();
+        // Cannot start engine while ignition is off.
+        assert!(!bike.start_engine());
+        assert_eq!(bike.power, PowerState::IgnitionOff);
+
+        // Switching ignition on restores low beam and neutral while stationary.
+        bike.toggle_ignition();
+        assert_eq!(bike.power, PowerState::IgnitionOnEngineOff);
+        assert!(bike.ignition_on());
+        assert!(!bike.engine_running());
+        assert!(bike.neutral());
+        assert!(!bike.high_beam);
+
+        // Engine enters EngineStarting when ignition is on, and rejects repeated Enter.
+        assert!(bike.start_engine());
+        assert_eq!(bike.power, PowerState::EngineStarting);
+        assert!(!bike.engine_running());
+        assert!(!bike.start_engine());
+
+        // Catch pulse fires at ENGINE_CATCH_TIME, then transitions to EngineRunning.
+        bike.advance_startup(ENGINE_CATCH_TIME);
+        assert_eq!(bike.power, PowerState::EngineStarting);
+        assert_eq!(bike.start_pulse, 1);
+        assert!(!bike.engine_running());
+
+        bike.advance_startup(ENGINE_START_DURATION - ENGINE_CATCH_TIME);
+        assert_eq!(bike.power, PowerState::EngineRunning);
+        assert!(bike.engine_running());
+        assert!(!bike.start_engine());
+
+        // Neutral turns off when drive demand or movement is present.
+        bike.drive_demand = true;
+        assert!(!bike.neutral());
+        bike.drive_demand = false;
+        bike.speed = 5.0;
+        assert!(!bike.neutral());
+
+        // Switching ignition off during startup immediately cancels it.
+        let mut cancelling = Bike::default();
+        cancelling.toggle_ignition();
+        assert!(cancelling.start_engine());
+        cancelling.advance_startup(0.15);
+        assert_eq!(cancelling.power, PowerState::EngineStarting);
+        cancelling.toggle_ignition();
+        assert_eq!(cancelling.power, PowerState::IgnitionOff);
+        assert_eq!(cancelling.start_elapsed, 0.0);
+        assert!(!cancelling.catch_triggered);
+
+        // Switching ignition off stops the engine and clears high beam, while speed coasts naturally.
+        bike.high_beam = true;
+        bike.toggle_ignition();
+        assert_eq!(bike.power, PowerState::IgnitionOff);
+        assert!(!bike.engine_running());
+        assert!(!bike.high_beam);
+        assert!(!bike.neutral());
+        assert_eq!(bike.speed, 5.0);
     }
 }

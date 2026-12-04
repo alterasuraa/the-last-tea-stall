@@ -12,8 +12,9 @@ use super::{
     Bike,
     bike_model::{
         LampMaterials, ModelParts, SPEEDO_MAX_KMH, SPEEDO_PIVOT, SPEEDO_START_ANGLE, SPEEDO_SWEEP,
-        SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, digit_mask, fork_angle,
-        high_beam_telltale_colors, indicator_colors, tail_lamp_colors, telltale_colors,
+        SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, dial_colors, digit_mask, fork_angle,
+        high_beam_telltale_colors, indicator_colors, neutral_telltale_colors, odo_digit_colors,
+        tail_lamp_colors, telltale_colors,
     },
 };
 
@@ -25,6 +26,7 @@ const TANK_FOV: f32 = 54.0;
 const RIDING_FOCUS_DISTANCE: f32 = 8.0;
 const RIDING_APERTURE: f32 = 0.70;
 const BUMP_DURATION: f32 = 0.48;
+const START_VIBRATION_DURATION: f32 = 0.42;
 const INDICATOR_PERIOD: f32 = 60.0 / 90.0;
 
 #[derive(Component)]
@@ -192,6 +194,9 @@ pub(super) struct MotionState {
     needle_angle: f32,
     last_bump: u32,
     bump_time: Option<f32>,
+    last_start_pulse: u32,
+    start_time: Option<f32>,
+    idle_phase: f32,
     camera_world: Option<Vec3>,
     last_bike_position: Option<Vec3>,
     arrival_blend: f32,
@@ -200,8 +205,10 @@ pub(super) struct MotionState {
     tank_blend: f32,
     indicator: Option<IndicatorSide>,
     indicator_timer: f32,
-    last_braking: Option<bool>,
-    last_high_beam: Option<bool>,
+    last_tail_state: Option<(bool, bool)>,
+    last_headlight_state: Option<(bool, bool)>,
+    last_ignition: Option<bool>,
+    last_neutral: Option<bool>,
     last_indicator_lit: Option<(Option<IndicatorSide>, bool)>,
     last_odometer_tenths: Option<u32>,
 }
@@ -215,6 +222,9 @@ impl Default for MotionState {
             needle_angle: SPEEDO_START_ANGLE,
             last_bump: 0,
             bump_time: None,
+            last_start_pulse: 0,
+            start_time: None,
+            idle_phase: 0.0,
             camera_world: None,
             last_bike_position: None,
             arrival_blend: 0.0,
@@ -223,8 +233,10 @@ impl Default for MotionState {
             tank_blend: 0.0,
             indicator: None,
             indicator_timer: 0.0,
-            last_braking: None,
-            last_high_beam: None,
+            last_tail_state: None,
+            last_headlight_state: None,
+            last_ignition: None,
+            last_neutral: None,
             last_indicator_lit: None,
             last_odometer_tenths: None,
         }
@@ -294,7 +306,11 @@ pub(super) fn animate(
     if keys.just_pressed(KeyCode::KeyC) && !arrival.finished {
         state.tank_camera = !state.tank_camera;
     }
-    if !arrival.finished {
+    let ignition_on = bike.ignition_on();
+    if !ignition_on {
+        state.indicator = None;
+        state.indicator_timer = 0.0;
+    } else if !arrival.finished {
         if keys.just_pressed(KeyCode::KeyQ) {
             state.indicator = if state.indicator == Some(IndicatorSide::Left) {
                 None
@@ -317,16 +333,23 @@ pub(super) fn animate(
         state.indicator_timer = 0.0;
     }
     let indicator_lit =
-        state.indicator.is_some() && state.indicator_timer < INDICATOR_PERIOD * 0.5;
+        ignition_on && state.indicator.is_some() && state.indicator_timer < INDICATOR_PERIOD * 0.5;
 
-    if state.last_braking != Some(bike.braking) {
-        state.last_braking = Some(bike.braking);
-        let (base_color, emissive) = tail_lamp_colors(bike.braking);
+    let tail_state = (ignition_on, bike.braking);
+    if state.last_tail_state != Some(tail_state) {
+        state.last_tail_state = Some(tail_state);
+        let (base_color, emissive) = tail_lamp_colors(ignition_on, bike.braking);
         if let Some(mut mat) = materials.get_mut(&lamps.tail_lamp) {
             mat.base_color = base_color;
             mat.emissive = emissive;
         }
-        let intensity = if bike.braking { 650.0 } else { 35.0 };
+        let intensity = if !ignition_on {
+            0.0
+        } else if bike.braking {
+            650.0
+        } else {
+            35.0
+        };
         for mut light in &mut tail_lights {
             light.intensity = intensity;
         }
@@ -360,19 +383,44 @@ pub(super) fn animate(
         }
     }
 
-    if state.last_high_beam != Some(bike.high_beam) {
-        state.last_high_beam = Some(bike.high_beam);
-        let (hb_base, hb_emissive) = high_beam_telltale_colors(bike.high_beam);
+    let headlight_state = (ignition_on, bike.high_beam);
+    if state.last_headlight_state != Some(headlight_state) {
+        state.last_headlight_state = Some(headlight_state);
+        let (hb_base, hb_emissive) = high_beam_telltale_colors(ignition_on && bike.high_beam);
         if let Some(mut mat) = materials.get_mut(&lamps.high_beam_telltale) {
             mat.base_color = hb_base;
             mat.emissive = hb_emissive;
         }
         let spec = beam_spec(bike.high_beam);
         for (mut spot, _) in &mut headlights {
-            spot.intensity = spec.intensity;
+            spot.intensity = if ignition_on { spec.intensity } else { 0.0 };
             spot.range = spec.range;
             spot.inner_angle = spec.inner_angle;
             spot.outer_angle = spec.outer_angle;
+        }
+    }
+
+    if state.last_ignition != Some(ignition_on) {
+        state.last_ignition = Some(ignition_on);
+        let (dial_base, dial_emissive) = dial_colors(ignition_on);
+        if let Some(mut mat) = materials.get_mut(&lamps.dial) {
+            mat.base_color = dial_base;
+            mat.emissive = dial_emissive;
+        }
+        let (odo_base, odo_emissive) = odo_digit_colors(ignition_on);
+        if let Some(mut mat) = materials.get_mut(&lamps.odo_digit) {
+            mat.base_color = odo_base;
+            mat.emissive = odo_emissive;
+        }
+    }
+
+    let neutral = bike.neutral();
+    if state.last_neutral != Some(neutral) {
+        state.last_neutral = Some(neutral);
+        let (n_base, n_emissive) = neutral_telltale_colors(neutral);
+        if let Some(mut mat) = materials.get_mut(&lamps.neutral_telltale) {
+            mat.base_color = n_base;
+            mat.emissive = n_emissive;
         }
     }
 
@@ -418,6 +466,17 @@ pub(super) fn animate(
         state.bump_time = Some(0.0);
         state.last_bump = bike.bump_count;
     }
+    let active_power = bike.power == crate::PowerState::EngineStarting || bike.engine_running();
+    if bike.start_pulse != state.last_start_pulse {
+        state.start_time = if active_power { Some(0.0) } else { None };
+        state.last_start_pulse = bike.start_pulse;
+    }
+    if !active_power {
+        state.start_time = None;
+        state.idle_phase = 0.0;
+    } else if bike.engine_running() {
+        state.idle_phase = (state.idle_phase + dt * std::f32::consts::TAU * 9.5) % std::f32::consts::TAU;
+    }
 
     let traveled = state
         .last_bike_position
@@ -446,12 +505,31 @@ pub(super) fn animate(
         (next < BUMP_DURATION).then_some(next)
     });
 
+    let start_vib = if active_power {
+        state.start_time.map_or(0.0, start_vibration)
+    } else {
+        0.0
+    };
+    state.start_time = state.start_time.and_then(|age| {
+        let next = age + dt;
+        (next < START_VIBRATION_DURATION).then_some(next)
+    });
+    let idle_factor = if bike.engine_running() {
+        (1.0 - bike.speed / 1.2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let idle_vib =
+        (state.idle_phase.sin() + 0.35 * (state.idle_phase * 2.0).sin()) * idle_factor;
+
     for (part, mut pose) in &mut parts {
         match part {
             MotionPart::Lean => pose.rotation = Quat::from_rotation_z(state.lean),
             MotionPart::Body => {
-                pose.translation.y = -0.025 * bump;
-                pose.rotation = Quat::from_rotation_x(0.17 * bump);
+                pose.translation.y = -0.025 * bump + 0.0014 * idle_vib + 0.0045 * start_vib;
+                pose.rotation = Quat::from_rotation_x(
+                    0.17 * bump + 0.0018 * idle_vib + 0.008 * start_vib,
+                ) * Quat::from_rotation_z(0.0028 * idle_vib + 0.011 * start_vib);
             }
             MotionPart::Steering => {
                 let axis = Vec3::new(0.0, 0.65, 0.23).normalize();
@@ -486,10 +564,13 @@ pub(super) fn animate(
         CHASE_OFFSET + local_lag.clamp(Vec3::new(-0.72, -0.16, -0.28), Vec3::new(0.72, 0.16, 0.76));
     state.camera_world = Some(rig.translation + rig.rotation * local_offset);
     let chase = Transform::from_translation(local_offset).looking_at(CHASE_FOCUS, Vec3::Y);
-    let mut tank = Transform::from_translation(TANK_OFFSET + Vec3::new(0.0, -0.018 * bump, 0.0))
-        .looking_at(TANK_FOCUS, Vec3::Y);
-    tank.rotation =
-        Quat::from_rotation_z(0.42 * state.lean) * tank.rotation * Quat::from_rotation_x(0.06 * bump);
+    let mut tank = Transform::from_translation(
+        TANK_OFFSET + Vec3::new(0.0, -0.018 * bump + 0.0007 * idle_vib + 0.0018 * start_vib, 0.0),
+    )
+    .looking_at(TANK_FOCUS, Vec3::Y);
+    tank.rotation = Quat::from_rotation_z(0.42 * state.lean + 0.0012 * idle_vib)
+        * tank.rotation
+        * Quat::from_rotation_x(0.06 * bump + 0.0012 * start_vib);
     let riding_camera = Transform {
         translation: chase.translation.lerp(tank.translation, tank_mix),
         rotation: chase.rotation.slerp(tank.rotation, tank_mix),
@@ -541,6 +622,11 @@ fn suspension_dip(age: f32) -> f32 {
         let decay = (1.0 - recover) * (1.0 - recover);
         decay * (recover * 4.6).cos()
     }
+}
+
+fn start_vibration(age: f32) -> f32 {
+    let t = (age / START_VIBRATION_DURATION).clamp(0.0, 1.0);
+    (1.0 - t) * (1.0 - t) * (age * 95.0).sin()
 }
 
 struct BeamSpec {
@@ -611,5 +697,24 @@ mod tests {
         schedule.add_systems(animate);
         schedule.initialize(&mut world).expect("animate schedule must initialize without B0001 conflicts");
         schedule.run(&mut world);
+    }
+
+    #[test]
+    fn electrical_colors_follow_ignition_and_neutral_state() {
+        let (_, tail_off) = tail_lamp_colors(false, true);
+        let (_, tail_dim) = tail_lamp_colors(true, false);
+        let (_, tail_brake) = tail_lamp_colors(true, true);
+        assert_eq!(tail_off.red, 0.0);
+        assert!(tail_dim.red > 0.0 && tail_brake.red > tail_dim.red);
+
+        let (_, dial_off) = dial_colors(false);
+        let (_, dial_on) = dial_colors(true);
+        assert_eq!(dial_off.red, 0.0);
+        assert!(dial_on.red > 0.0);
+
+        let (_, n_off) = neutral_telltale_colors(false);
+        let (_, n_on) = neutral_telltale_colors(true);
+        assert_eq!(n_off.green, 0.0);
+        assert!(n_on.green > n_on.red);
     }
 }

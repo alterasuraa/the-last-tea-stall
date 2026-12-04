@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a procedural Bullet 350 electric self-start audio sequence (relay click, starter motor cranking against compression, irregular catch pulses, and smooth transition into the idle thump) synchronized with startup vibration and `EngineStarting` state.
+- Added a functional ignition (`I`) and engine start (`Enter`) system: new rides start with ignition and engine off, electrical systems and dashboard backlighting follow ignition state, the green neutral telltale lights while stationary in neutral, and the Bullet idles with subtle single-cylinder vibration.
 - Added a functional high/low beam headlight toggle (`H`), defaulting to low beam and illuminating the speedometer's blue high-beam telltale when high beam is active.
 - Licensed the project under GNU General Public License v3.0 only (`GPL-3.0-only`), adding `LICENSE`, SPDX headers, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `CREDITS.md`, GitHub issue templates, and updated `v0.1.0-alpha.2` documentation.
 - Added a working rectangular rear tail/brake lamp (dim operational glow, brighter on S), four synchronized amber turn indicators (Q/E at ~90 fpm), and a vintage Bullet 0–160 km/h ivory-dial speedometer with a mechanical odometer and bottom telltale lamps.

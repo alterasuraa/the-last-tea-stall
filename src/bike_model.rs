@@ -25,8 +25,10 @@ pub(super) const SPEEDO_START_ANGLE: f32 = 2.25;
 pub(super) const SPEEDO_SWEEP: f32 = 4.50;
 pub(super) const SPEEDO_MAX_KMH: f32 = 160.0;
 
-pub(super) fn tail_lamp_colors(braking: bool) -> (Color, LinearRgba) {
-    if braking {
+pub(super) fn tail_lamp_colors(ignition_on: bool, braking: bool) -> (Color, LinearRgba) {
+    if !ignition_on {
+        (Color::srgb(0.42, 0.025, 0.015), LinearRgba::ZERO)
+    } else if braking {
         (
             Color::srgb(0.95, 0.06, 0.025),
             LinearRgba::rgb(9.5, 0.28, 0.06),
@@ -36,6 +38,39 @@ pub(super) fn tail_lamp_colors(braking: bool) -> (Color, LinearRgba) {
             Color::srgb(0.68, 0.03, 0.015),
             LinearRgba::rgb(1.1, 0.04, 0.012),
         )
+    }
+}
+
+pub(super) fn dial_colors(ignition_on: bool) -> (Color, LinearRgba) {
+    if ignition_on {
+        (
+            Color::srgb(0.84, 0.80, 0.71),
+            LinearRgba::rgb(0.16, 0.115, 0.055),
+        )
+    } else {
+        (Color::srgb(0.76, 0.72, 0.64), LinearRgba::ZERO)
+    }
+}
+
+pub(super) fn odo_digit_colors(ignition_on: bool) -> (Color, LinearRgba) {
+    if ignition_on {
+        (
+            Color::srgb(0.92, 0.90, 0.86),
+            LinearRgba::rgb(0.24, 0.20, 0.13),
+        )
+    } else {
+        (Color::srgb(0.82, 0.80, 0.76), LinearRgba::ZERO)
+    }
+}
+
+pub(super) fn neutral_telltale_colors(active: bool) -> (Color, LinearRgba) {
+    if active {
+        (
+            Color::srgb(0.16, 0.82, 0.28),
+            LinearRgba::rgb(0.18, 1.45, 0.30),
+        )
+    } else {
+        (Color::srgb(0.09, 0.38, 0.16), LinearRgba::ZERO)
     }
 }
 
@@ -86,6 +121,9 @@ pub(super) struct LampMaterials {
     pub(super) right_indicator: Handle<StandardMaterial>,
     pub(super) telltale_indicator: Handle<StandardMaterial>,
     pub(super) high_beam_telltale: Handle<StandardMaterial>,
+    pub(super) neutral_telltale: Handle<StandardMaterial>,
+    pub(super) dial: Handle<StandardMaterial>,
+    pub(super) odo_digit: Handle<StandardMaterial>,
 }
 
 pub(super) struct ModelParts {
@@ -143,7 +181,7 @@ pub(super) fn build(
         perceptual_roughness: 0.18,
         ..default()
     });
-    let (tail_base, tail_emissive) = tail_lamp_colors(false);
+    let (tail_base, tail_emissive) = tail_lamp_colors(false, false);
     let tail_lamp = materials.add(StandardMaterial {
         base_color: tail_base,
         emissive: tail_emissive,
@@ -176,9 +214,10 @@ pub(super) fn build(
         emissive: LinearRgba::rgb(0.90, 0.56, 0.24),
         ..default()
     });
+    let (dial_base, dial_emissive) = dial_colors(false);
     let dial = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.84, 0.80, 0.71),
-        emissive: LinearRgba::rgb(0.16, 0.115, 0.055),
+        base_color: dial_base,
+        emissive: dial_emissive,
         perceptual_roughness: 0.78,
         ..default()
     });
@@ -192,9 +231,10 @@ pub(super) fn build(
         perceptual_roughness: 0.80,
         ..default()
     });
+    let (odo_base, odo_emissive) = odo_digit_colors(false);
     let odo_digit = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.90, 0.86),
-        emissive: LinearRgba::rgb(0.24, 0.20, 0.13),
+        base_color: odo_base,
+        emissive: odo_emissive,
         perceptual_roughness: 0.7,
         ..default()
     });
@@ -205,8 +245,10 @@ pub(super) fn build(
         perceptual_roughness: 0.45,
         ..default()
     });
+    let (n_base, n_emissive) = neutral_telltale_colors(false);
     let neutral_green = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.09, 0.38, 0.16),
+        base_color: n_base,
+        emissive: n_emissive,
         perceptual_roughness: 0.45,
         ..default()
     });
@@ -736,6 +778,9 @@ pub(super) fn build(
             right_indicator,
             telltale_indicator,
             high_beam_telltale: highbeam_blue,
+            neutral_telltale: neutral_green,
+            dial,
+            odo_digit,
         },
     }
 }

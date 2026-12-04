@@ -28,6 +28,8 @@ Grab the archive for your platform from [the Alpha 2 release](https://github.com
 
 | Key | Action |
 | --- | --- |
+| I | Toggle ignition |
+| Enter | Start engine |
 | W | Accelerate |
 | S | Brake / Brake light |
 | A / D | Steer |

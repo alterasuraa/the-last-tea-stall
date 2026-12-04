@@ -339,13 +339,13 @@ fn roof_rain() -> AudioSource {
 
 pub(super) fn update_hint(
     arrival: Res<Arrival>,
-    bike: Query<&Transform, With<Bike>>,
+    bike: Query<(&Bike, &Transform)>,
     mut hints: Query<&mut Text, With<StallHint>>,
 ) {
-    let (Ok(bike), Ok(mut hint)) = (bike.single(), hints.single_mut()) else {
+    let (Ok((bike, pose)), Ok(mut hint)) = (bike.single(), hints.single_mut()) else {
         return;
     };
-    let z = bike.translation.z;
+    let z = pose.translation.z;
     let message = if arrival.finished {
         "Last Tea Stall\nR to ride again"
     } else if z < BAY_END {
@@ -354,6 +354,10 @@ pub(super) fn update_hint(
         "Pull into the lit bay on the right.  •  S to brake"
     } else if z <= BAY_START + 65.0 {
         "Tea stall ahead"
+    } else if !bike.ignition_on() {
+        "Press I to switch on ignition"
+    } else if bike.power == super::PowerState::IgnitionOnEngineOff {
+        "Press Enter to start engine"
     } else {
         ""
     };

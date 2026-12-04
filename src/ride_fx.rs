@@ -2,8 +2,9 @@
 // Copyright (C) 2026 alterasuraa
 
 use bevy::{asset::RenderAssetUsages, audio::Volume, mesh::PrimitiveTopology, prelude::*};
+use rand::{Rng, SeedableRng, rngs::StdRng};
 
-use super::{Bike, ROAD_END, stall::Arrival};
+use super::{Bike, PowerState, ROAD_END, stall::Arrival};
 
 pub(super) const KMH_PER_MPS: f32 = 3.6;
 pub(super) const SAMPLE_RATE: u32 = 24_000;
@@ -202,12 +203,16 @@ pub(super) struct PotholeMarker(usize);
 pub(super) struct EngineLoop;
 
 #[derive(Component)]
+pub(super) struct StarterSound;
+
+#[derive(Component)]
 pub(super) struct GearDisplay;
 
 #[derive(Resource)]
 pub(super) struct RideSounds {
     bump: Handle<AudioSource>,
     shift: Handle<AudioSource>,
+    starter: Handle<AudioSource>,
 }
 
 pub(super) fn setup(
@@ -285,12 +290,18 @@ pub(super) fn setup(
         envelope * (0.6 * tone(175.0, t) + 0.25 * tone(430.0, t))
     }));
 
+    let starter = audio.add(starter_sound());
+
     commands.spawn((
         EngineLoop,
         AudioPlayer::new(engine),
         PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
     ));
-    commands.insert_resource(RideSounds { bump, shift });
+    commands.insert_resource(RideSounds {
+        bump,
+        shift,
+        starter,
+    });
 
     commands.spawn((
         GearDisplay,
@@ -426,15 +437,18 @@ pub(super) struct EngineState {
     gear: usize,
     pitch: f32,
     volume: f32,
+    starter_active: bool,
 }
 
 pub(super) fn update_engine(
     mut commands: Commands,
+    menu: Res<crate::menu::Menu>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     arrival: Res<Arrival>,
     bikes: Query<&Bike>,
     mut engines: Query<&mut AudioSink, With<EngineLoop>>,
+    starters: Query<Entity, With<StarterSound>>,
     mut displays: Query<&mut Text, With<GearDisplay>>,
     mut state: Local<EngineState>,
     sounds: Res<RideSounds>,
@@ -442,6 +456,23 @@ pub(super) fn update_engine(
     let Ok(bike) = bikes.single() else {
         return;
     };
+
+    let restarting = keys.just_pressed(KeyCode::KeyR) || menu.restart;
+    if restarting || bike.power == PowerState::IgnitionOff {
+        for entity in &starters {
+            commands.entity(entity).despawn();
+        }
+        state.starter_active = false;
+    } else if bike.power == PowerState::EngineStarting && !state.starter_active {
+        commands.spawn((
+            StarterSound,
+            AudioPlayer::new(sounds.starter.clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.25)),
+        ));
+        state.starter_active = true;
+    } else if bike.power != PowerState::EngineStarting {
+        state.starter_active = false;
+    }
 
     let gearbox = &bike.gearbox;
     let shifting = gearbox.cut_remaining > 0.0;
@@ -454,7 +485,17 @@ pub(super) fn update_engine(
     state.gear = gearbox.gear;
 
     let target_pitch = gearbox.pitch(bike.speed);
-    let target_volume = if arrival.finished {
+    let target_volume = if bike.power == PowerState::EngineStarting {
+        if bike.start_elapsed >= super::ENGINE_CATCH_TIME {
+            0.21 * ((bike.start_elapsed - super::ENGINE_CATCH_TIME)
+                / (super::ENGINE_START_DURATION - super::ENGINE_CATCH_TIME))
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    } else if !bike.engine_running() {
+        0.0
+    } else if arrival.finished {
         0.24
     } else if shifting {
         0.055
@@ -493,6 +534,65 @@ pub(super) fn update_engine(
 
 fn tone(hz: f32, seconds: f32) -> f32 {
     (std::f32::consts::TAU * hz * seconds).sin()
+}
+
+fn starter_sound() -> AudioSource {
+    let count = (SAMPLE_RATE as f32 * super::ENGINE_START_DURATION).round() as u32;
+    let mut rng = StdRng::seed_from_u64(352);
+    let mut lp_sub = 0.0_f32;
+    let mut lp1 = 0.0_f32;
+    let mut lp2 = 0.0_f32;
+
+    make_wav(count, |sample| {
+        let t = sample as f32 / SAMPLE_RATE as f32;
+        let white = rng.random_range(-1.0_f32..1.0);
+        // Two-stage low-pass keeps mechanical noise warm and muffled with no harsh HF crackle.
+        lp_sub += (white - lp_sub) * 0.025;
+        lp1 += (white - lp1) * 0.14;
+        lp2 += (lp1 - lp2) * 0.18;
+        let muffled_mech = lp2 - lp_sub;
+
+        // 1. Subdued solenoid/relay engagement thud.
+        let relay = if t >= 0.004 {
+            let dt = t - 0.004;
+            0.18 * (dt / 0.002).min(1.0) * (-135.0 * dt).exp() * (tone(240.0, dt) + 0.5 * lp2)
+        } else {
+            0.0
+        };
+
+        // 2. Three slightly irregular, heavy muffled compression cranks ("krrsh-krrsh").
+        let crank = |start: f32, duration_decay: f32, gain: f32| {
+            if t < start {
+                return 0.0;
+            }
+            let dt = t - start;
+            let env = (dt / 0.018).min(1.0) * (-duration_decay * dt).exp();
+            let body = 0.28 * tone(62.0, dt) + 0.14 * tone(108.0, dt) + 0.22 * lp_sub;
+            let gear = 0.34 * muffled_mech;
+            gain * env * (body + gear)
+        };
+        let cranks = crank(0.032, 23.0, 0.72)
+            + crank(0.162, 21.0, 0.80)
+            + crank(0.302, 25.0, 0.76);
+
+        // 3. Distinct but controlled combustion catch settling into idle.
+        let catch_pulse = |start: f32, hz: f32, gain: f32| {
+            if t < start {
+                return 0.0;
+            }
+            let dt = t - start;
+            let attack = (dt / 0.005).min(1.0);
+            let thump = 0.70 * tone(hz, dt) + 0.22 * tone(hz * 1.82, dt);
+            let crack = 0.09 * tone(hz * 3.6, dt) * (-42.0 * dt).exp();
+            gain * attack * (-23.0 * dt).exp() * (thump + crack)
+        };
+        let tail = ((super::ENGINE_START_DURATION - t) / 0.06).clamp(0.0, 1.0);
+        let combustion = tail
+            * (catch_pulse(super::ENGINE_CATCH_TIME, 49.0, 0.58)
+                + catch_pulse(super::ENGINE_CATCH_TIME + 0.115, 50.0, 0.44));
+
+        ((relay + cranks + combustion) * 0.78).clamp(-0.90, 0.90)
+    })
 }
 
 pub(super) fn make_wav(count: u32, mut wave: impl FnMut(u32) -> f32) -> AudioSource {
