@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed Stage 5.1 lorry collision recovery (frozen contact state without ratcheting/dragging, zero-speed lateral steering escape, single impact jolt) and replaced oncoming high-beam glare billboards with Bevy native HDR `Bloom` (`intensity: 0.55`, `low_frequency_boost: 0.95`, `threshold: 5.5`, `Additive`) driven by `LinearRgba::rgb(250.0, 230.0, 190.0)` lorry headlamp lenses.
+- Added Stage 5.1 occasional oncoming Indian goods lorries (`2–4` sparse encounters per ride at `40–60 km/h` in the right-hand oncoming lane, with restrained downward halogen headlamps, muted cab variants, and clean spawn/despawn lifecycle).
 - Added Stage 4 spatial audio and distance attenuation: single `SpatialListener` on the active camera, stationary world-space emitters for crickets, landmark-aligned dog and frog events, localized tea-stall roof rain, `SpatialAudioSink` pause/resume support, and widened dog/frog trigger windows (`42 m`) so high-speed rides do not skip events behind active crickets.
 - Added independent rear (`S`), front (`Space`), and combined (`S + Space`) braking with progressive engagement/release, ABS-style wet-road grip limiting, subtle front suspension weight transfer, and tank-camera dip.
 - Added art-directed projected motorcycle road illumination (`ExtendedMaterial<StandardMaterial, RoadBeamExtension>` + embedded `road_beam.wesl`) with distinct low-beam, high-beam, and auxiliary-light profiles across road asphalt, markings, broken patches, and potholes while keeping surrounding trees and terrain dark.

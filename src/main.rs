@@ -12,9 +12,16 @@ mod road_lighting;
 mod roadside;
 mod stall;
 mod track;
+mod traffic;
 mod village_trees;
 mod weather;
-use bevy::{post_process::motion_blur::MotionBlur, prelude::*};
+use bevy::{
+    post_process::{
+        bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
+        motion_blur::MotionBlur,
+    },
+    prelude::*,
+};
 
 const ROAD_END: f32 = -3_800.0;
 const NIGHT_COLOR: Color = Color::srgb(0.027, 0.027, 0.027);
@@ -64,6 +71,7 @@ struct Bike {
     start_pulse: u32,
     bump_count: u32,
     bump_severity: f32,
+    impact_jolt: u32,
     gearbox: ride_fx::Gearbox,
     rear_brake: f32,
     front_brake: f32,
@@ -180,6 +188,7 @@ fn main() {
                 stall::setup,
                 ride_fx::setup,
                 env_audio::setup,
+                traffic::setup,
                 weather::setup,
             ),
         )
@@ -190,6 +199,7 @@ fn main() {
             Update,
             (
                 ride,
+                traffic::update,
                 follow_track,
                 ride_fx::sync_potholes,
                 ride_fx::update_engine,
@@ -264,6 +274,18 @@ fn setup(
                 MotionBlur {
                     shutter_angle: 0.0,
                     samples: 8,
+                },
+                Bloom {
+                    intensity: 0.55,
+                    low_frequency_boost: 0.95,
+                    low_frequency_boost_curvature: 0.90,
+                    high_pass_frequency: 1.0,
+                    prefilter: BloomPrefilter {
+                        threshold: 5.5,
+                        threshold_softness: 0.35,
+                    },
+                    composite_mode: BloomCompositeMode::Additive,
+                    ..default()
                 },
                 Transform::from_xyz(0.0, 2.8, 5.8).looking_at(Vec3::new(0.0, 0.4, -8.0), Vec3::Y),
             ));

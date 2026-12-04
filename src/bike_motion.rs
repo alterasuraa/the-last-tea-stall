@@ -227,6 +227,8 @@ pub(super) struct MotionState {
     needle_angle: f32,
     last_bump: u32,
     bump_time: Option<f32>,
+    last_impact_jolt: u32,
+    impact_time: Option<f32>,
     last_start_pulse: u32,
     start_time: Option<f32>,
     idle_phase: f32,
@@ -255,6 +257,8 @@ impl Default for MotionState {
             needle_angle: SPEEDO_START_ANGLE,
             last_bump: 0,
             bump_time: None,
+            last_impact_jolt: 0,
+            impact_time: None,
             last_start_pulse: 0,
             start_time: None,
             idle_phase: 0.0,
@@ -548,6 +552,19 @@ pub(super) fn animate(
         (next < BUMP_DURATION).then_some(next)
     });
 
+    if bike.impact_jolt != state.last_impact_jolt {
+        state.impact_time = Some(0.0);
+        state.last_impact_jolt = bike.impact_jolt;
+    }
+    let jolt = state.impact_time.map_or(0.0, |age| {
+        let t = (age / 0.36).clamp(0.0, 1.0);
+        (1.0 - t) * (t * std::f32::consts::PI).sin()
+    });
+    state.impact_time = state.impact_time.and_then(|age| {
+        let next = age + dt;
+        (next < 0.36).then_some(next)
+    });
+
     let start_vib = if active_power {
         state.start_time.map_or(0.0, start_vibration)
     } else {
@@ -577,10 +594,15 @@ pub(super) fn animate(
             MotionPart::Body => {
                 pose.translation.y = -0.025 * bump
                     - 0.014 * state.brake_dive
+                    - 0.018 * jolt
                     + 0.0014 * idle_vib
                     + 0.0045 * start_vib;
                 pose.rotation = Quat::from_rotation_x(
-                    0.17 * bump - 0.024 * state.brake_dive + 0.0018 * idle_vib + 0.008 * start_vib,
+                    0.17 * bump
+                        - 0.024 * state.brake_dive
+                        - 0.032 * jolt
+                        + 0.0018 * idle_vib
+                        + 0.008 * start_vib,
                 ) * Quat::from_rotation_z(0.0028 * idle_vib + 0.011 * start_vib);
             }
             MotionPart::Steering => {
@@ -623,7 +645,7 @@ pub(super) fn animate(
         TANK_OFFSET
             + Vec3::new(
                 0.0,
-                -0.018 * bump - 0.011 * state.brake_dive + 0.0007 * idle_vib + 0.0018 * start_vib,
+                -0.018 * bump - 0.011 * state.brake_dive - 0.014 * jolt + 0.0007 * idle_vib + 0.0018 * start_vib,
                 0.0,
             ),
     )
