@@ -249,6 +249,7 @@ fn setup(
             lamps = Some(bike_motion::spawn_model(bike, body_parts));
             bike.spawn((
                 bike_motion::ChaseCamera,
+                SpatialListener::new(1.2),
                 Camera3d::default(),
                 bike_motion::chase_focus(),
                 DistanceFog {

@@ -4,7 +4,7 @@
 use bevy::{
     app::AppExit,
     asset::RenderAssetUsages,
-    audio::{AudioSink, AudioSinkPlayback},
+    audio::{AudioSink, AudioSinkPlayback, SpatialAudioSink},
     ecs::{hierarchy::ChildSpawnerCommands, system::NonSendMarker},
     image::{CompressedImageFormats, ImageSampler, ImageType},
     picking::hover::Hovered,
@@ -213,7 +213,7 @@ pub(super) fn update(
     mut menu: ResMut<Menu>,
     mut overlays: Query<(&Screen, &mut Node)>,
     mut buttons: Query<(&Hovered, &mut BackgroundColor), With<Button>>,
-    sinks: Query<&AudioSink>,
+    sinks: Query<AnyOf<(&AudioSink, &SpatialAudioSink)>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     menu.restart = false;
@@ -260,11 +260,20 @@ pub(super) fn update(
     }
 
     let paused = menu.screen != Screen::Riding;
-    for sink in &sinks {
-        if paused && !sink.is_paused() {
-            sink.pause();
-        } else if !paused && sink.is_paused() {
-            sink.play();
+    for (sink, spatial_sink) in &sinks {
+        if let Some(sink) = sink {
+            if paused && !sink.is_paused() {
+                sink.pause();
+            } else if !paused && sink.is_paused() {
+                sink.play();
+            }
+        }
+        if let Some(sink) = spatial_sink {
+            if paused && !sink.is_paused() {
+                sink.pause();
+            } else if !paused && sink.is_paused() {
+                sink.play();
+            }
         }
     }
 }

@@ -2,7 +2,10 @@
 // Copyright (C) 2026 alterasuraa
 
 use bevy::{
-    asset::RenderAssetUsages, audio::Volume, light::NotShadowCaster, mesh::PrimitiveTopology,
+    asset::RenderAssetUsages,
+    audio::{SpatialAudioSink, SpatialScale, Volume},
+    light::NotShadowCaster,
+    mesh::PrimitiveTopology,
     prelude::*,
 };
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -174,7 +177,11 @@ pub(super) fn setup(
     commands.spawn((
         RoofRain,
         AudioPlayer::new(audio.add(roof_rain())),
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+        PlaybackSettings::LOOP
+            .with_volume(Volume::Linear(0.0))
+            .with_spatial(true)
+            .with_spatial_scale(SpatialScale::new(0.08)),
+        Transform::from_translation(track::position(Vec3::new(6.8, 2.5, STALL_Z))),
     ));
 }
 
@@ -271,7 +278,7 @@ pub(super) fn update_arrival(
     arrival: Res<Arrival>,
     weather: Res<Weather>,
     mut age: Local<f32>,
-    mut roof: Query<&mut AudioSink, With<RoofRain>>,
+    mut roof: Query<&mut SpatialAudioSink, With<RoofRain>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut steam: Query<(
         &Steam,

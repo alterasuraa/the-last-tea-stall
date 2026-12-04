@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Stage 4 spatial audio and distance attenuation: single `SpatialListener` on the active camera, stationary world-space emitters for crickets, landmark-aligned dog and frog events, localized tea-stall roof rain, `SpatialAudioSink` pause/resume support, and widened dog/frog trigger windows (`42 m`) so high-speed rides do not skip events behind active crickets.
 - Added independent rear (`S`), front (`Space`), and combined (`S + Space`) braking with progressive engagement/release, ABS-style wet-road grip limiting, subtle front suspension weight transfer, and tank-camera dip.
 - Added art-directed projected motorcycle road illumination (`ExtendedMaterial<StandardMaterial, RoadBeamExtension>` + embedded `road_beam.wesl`) with distinct low-beam, high-beam, and auxiliary-light profiles across road asphalt, markings, broken patches, and potholes while keeping surrounding trees and terrain dark.
 - Added compact `2×2` LED auxiliary fog lamps (`F`) mounted symmetrically below the front indicators, with downward-contained warm-white `SpotLight` beams (`58 m` range), green dashboard telltale, ignition/replay gating, and switch click feedback.

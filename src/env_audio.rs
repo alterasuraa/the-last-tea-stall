@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 alterasuraa
 
-use bevy::{audio::Volume, prelude::*};
+use bevy::{
+    audio::{SpatialScale, Volume},
+    prelude::*,
+};
 use rand::{Rng, seq::SliceRandom};
 
 use super::{Bike, menu::Menu, stall::Arrival, track, weather::Weather};
@@ -14,13 +17,28 @@ const CRICKET_IDLE_INTERVAL: (f32, f32) = (25.0, 50.0);
 const CRICKET_GAIN_RANGE: (f32, f32) = (0.015, 0.025);
 const FROG_GAIN_RANGE: (f32, f32) = (0.010, 0.015);
 const DOG_GAIN_RANGE: (f32, f32) = (0.010, 0.020);
+const CRICKET_SPATIAL_SCALE: f32 = 0.08;
+const EVENT_SPATIAL_SCALE: f32 = 0.06;
+const CRICKET_LATERAL_RANGE: (f32, f32) = (5.5, 10.5);
+const CRICKET_LONGITUDINAL_RANGE: (f32, f32) = (4.0, 14.0);
 const EVENT_GLOBAL_COOLDOWN: f32 = 30.0;
-const EVENT_TRIGGER_RADIUS: f32 = 24.0;
+const EVENT_TRIGGER_RADIUS: f32 = 42.0;
 const STATIONARY_SPEED_THRESHOLD: f32 = 0.5;
 const WET_FROG_THRESHOLD: f32 = 0.35;
 
-const DOG_CANDIDATES: [f32; 4] = [735.0, 1_650.0, 2_110.0, 3_010.0];
-const FROG_CANDIDATES: [f32; 4] = [980.0, 1_890.0, 2_520.0, track::BRIDGE_CENTER];
+// (road_distance, lateral_offset): aligned with shops (741 m), bus shelter (1650 m), and village avenues.
+const DOG_CANDIDATES: [(f32, f32); 4] = [
+    (735.0, 13.5),
+    (1_650.0, -13.5),
+    (2_110.0, 14.0),
+    (3_010.0, -14.0),
+];
+const FROG_CANDIDATES: [(f32, f32); 4] = [
+    (980.0, 9.0),
+    (1_890.0, -9.0),
+    (2_520.0, 9.0),
+    (track::BRIDGE_CENTER, 10.0),
+];
 
 #[derive(Component)]
 pub(super) struct EnvSound;
@@ -41,6 +59,7 @@ enum EventKind {
 #[derive(Clone, Copy, Debug)]
 struct EnvSpot {
     distance: f32,
+    lateral_offset: f32,
     kind: EventKind,
     consumed: bool,
 }
@@ -106,8 +125,10 @@ fn build_ride_spots(rng: &mut impl Rng) -> Vec<EnvSpot> {
     for _ in 0..2 {
         let pick = rng.random_range(0..dog_indices.len());
         let idx = dog_indices.swap_remove(pick);
+        let (distance, lateral_offset) = DOG_CANDIDATES[idx];
         spots.push(EnvSpot {
-            distance: DOG_CANDIDATES[idx],
+            distance,
+            lateral_offset,
             kind: EventKind::Dog,
             consumed: false,
         });
@@ -116,15 +137,19 @@ fn build_ride_spots(rng: &mut impl Rng) -> Vec<EnvSpot> {
     // Always include the canal/bridge as a wet-area frog candidate, plus one rain-gated spot.
     let canal_idx = FROG_CANDIDATES.len() - 1;
     let rain_idx = rng.random_range(0..canal_idx);
+    let (canal_dist, canal_lat) = FROG_CANDIDATES[canal_idx];
     spots.push(EnvSpot {
-        distance: FROG_CANDIDATES[canal_idx],
+        distance: canal_dist,
+        lateral_offset: canal_lat,
         kind: EventKind::Frog {
             requires_rain: false,
         },
         consumed: false,
     });
+    let (rain_dist, rain_lat) = FROG_CANDIDATES[rain_idx];
     spots.push(EnvSpot {
-        distance: FROG_CANDIDATES[rain_idx],
+        distance: rain_dist,
+        lateral_offset: rain_lat,
         kind: EventKind::Frog {
             requires_rain: true,
         },
@@ -220,6 +245,18 @@ fn next_cricket_interval(moving: bool, rng: &mut impl Rng) -> f32 {
     rng.random_range(min..=max)
 }
 
+fn cricket_world_position(road_z: f32, rng: &mut impl Rng) -> Vec3 {
+    let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
+    let lateral = side * rng.random_range(CRICKET_LATERAL_RANGE.0..=CRICKET_LATERAL_RANGE.1);
+    let ahead = rng.random_range(CRICKET_LONGITUDINAL_RANGE.0..=CRICKET_LONGITUDINAL_RANGE.1);
+    let target_z = (road_z - ahead).max(crate::ROAD_END);
+    track::position(Vec3::new(lateral, 0.6, target_z))
+}
+
+fn event_world_position(spot: EnvSpot) -> Vec3 {
+    track::position(Vec3::new(spot.lateral_offset, 0.8, -spot.distance))
+}
+
 pub(super) fn update(
     mut commands: Commands,
     menu: Res<Menu>,
@@ -254,13 +291,20 @@ pub(super) fn update(
     state.event_cooldown = (state.event_cooldown - dt).max(0.0);
 
     // Location-based dog/frog events take priority when moving and off cooldown.
-    if moving && !arrival.finished && !busy && state.event_cooldown <= 0.0 {
+    if moving && !arrival.finished {
         let road_dist = -pose.translation.z;
         let wetness = weather.wetness();
         for i in 0..state.spots.len() {
             let spot = state.spots[i];
             if spot.consumed || (spot.distance - road_dist).abs() > EVENT_TRIGGER_RADIUS {
                 continue;
+            }
+            if busy || state.event_cooldown > 0.0 {
+                debug!(
+                    "Deferring {:?} event at {:.0} m (busy={}, cooldown={:.1}s)",
+                    spot.kind, spot.distance, busy, state.event_cooldown
+                );
+                break;
             }
             let (source, gain) = match spot.kind {
                 EventKind::Dog => {
@@ -280,12 +324,21 @@ pub(super) fn update(
                     )
                 }
             };
+            let world_pos = event_world_position(spot);
             state.spots[i].consumed = true;
             state.event_cooldown = EVENT_GLOBAL_COOLDOWN;
+            debug!(
+                "Triggered spatial {:?} event at road {:.0} m (world={:?}, gain={:.4})",
+                spot.kind, spot.distance, world_pos, gain
+            );
             commands.spawn((
                 EnvSound,
                 AudioPlayer::new(source),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain)),
+                PlaybackSettings::DESPAWN
+                    .with_volume(Volume::Linear(gain))
+                    .with_spatial(true)
+                    .with_spatial_scale(SpatialScale::new(EVENT_SPATIAL_SCALE)),
+                Transform::from_translation(world_pos),
             ));
             return;
         }
@@ -295,10 +348,15 @@ pub(super) fn update(
         let idx = state.cricket_bag.next(&mut rng);
         state.cricket_timer = next_cricket_interval(moving, &mut rng);
         let gain = rng.random_range(CRICKET_GAIN_RANGE.0..=CRICKET_GAIN_RANGE.1);
+        let world_pos = cricket_world_position(pose.translation.z, &mut rng);
         commands.spawn((
             EnvSound,
             AudioPlayer::new(sounds.crickets[idx].clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain)),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(gain))
+                .with_spatial(true)
+                .with_spatial_scale(SpatialScale::new(CRICKET_SPATIAL_SCALE)),
+            Transform::from_translation(world_pos),
         ));
     }
 }
@@ -501,5 +559,73 @@ mod tests {
             .run_system_once(menu::riding)
             .expect("menu::riding runs");
         assert!(!not_riding);
+    }
+
+    #[test]
+    fn spatial_emitters_use_stationary_world_positions_and_bounded_attenuation() {
+        let mut rng = rand::rng();
+        for _ in 0..20 {
+            let road_z = -500.0;
+            let pos = cricket_world_position(road_z, &mut rng);
+            let center = track::position(Vec3::new(0.0, 0.0, road_z));
+            let dist = pos.distance(center);
+            assert!(dist >= CRICKET_LATERAL_RANGE.0 && dist <= 20.0);
+        }
+
+        let (mut world, bike_entity) = test_world(-track::BRIDGE_CENTER);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update);
+        schedule.initialize(&mut world).unwrap();
+
+        world.get_mut::<Bike>(bike_entity).unwrap().speed = 15.0;
+        schedule.run(&mut world);
+
+        let (spawn_pos, settings) = world
+            .query_filtered::<(&Transform, &PlaybackSettings), With<EnvSound>>()
+            .single(&world)
+            .expect("one spatial EnvSound spawned");
+        let spawn_pos = spawn_pos.translation;
+        assert!(settings.spatial);
+        let scale = settings.spatial_scale.expect("custom spatial scale");
+        assert!(scale.0.x > 0.0 && scale.0.x <= 0.1);
+        match settings.volume {
+            Volume::Linear(v) => {
+                assert!(v >= FROG_GAIN_RANGE.0 && v <= FROG_GAIN_RANGE.1);
+            }
+            _ => panic!("expected Volume::Linear"),
+        }
+
+        // Moving the bike forward must NOT move the active emitter's world-space position.
+        world.get_mut::<Transform>(bike_entity).unwrap().translation.z -= 25.0;
+        schedule.run(&mut world);
+        let (after_pos, _) = world
+            .query_filtered::<(&Transform, &PlaybackSettings), With<EnvSound>>()
+            .single(&world)
+            .expect("active EnvSound still present");
+        assert_eq!(after_pos.translation, spawn_pos);
+    }
+
+    #[test]
+    fn camera_switching_and_single_listener_preserve_active_env_sound() {
+        let (mut world, bike_entity) = test_world(-100.0);
+        world.spawn((
+            crate::bike_motion::ChaseCamera,
+            SpatialListener::new(1.2),
+            Transform::default(),
+        ));
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update);
+        schedule.initialize(&mut world).unwrap();
+
+        world.get_mut::<Bike>(bike_entity).unwrap().speed = 10.0;
+        step_time(&mut world, &mut schedule, CRICKET_MOVING_INTERVAL.1 + 0.1);
+        assert_eq!(world.query::<&EnvSound>().iter(&world).count(), 1);
+
+        // Press C to toggle camera and step again: listener remains unique and EnvSound stays active.
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyC);
+        schedule.run(&mut world);
+        assert_eq!(world.query::<&SpatialListener>().iter(&world).count(), 1);
+        assert_eq!(world.query::<&EnvSound>().iter(&world).count(), 1);
     }
 }
