@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Expanded Stage 3 environmental audio with 15 non-overlapping cricket excerpts (`cricket_01`–`15`), 6 distant dog excerpts (`dog_01`–`06`), and `frog_01`, driven by zero-allocation shuffle bags (no cycle-boundary repeats) that remain active while stationary and after tea stall arrival.
 - Added Stage 2 mechanical audio: synchronized indicator relay ticks (`Q`/`E`), electromagnetic horn (`B`), speed- and severity-scaled suspension thuds with cooldown, and tactile ignition/switch clicks.
 - Refined engine audio with an audio-only virtual Bullet RPM curve, a phase-aligned throttle-load exhaust layer (`LoadLoop`), smooth deceleration, and a brief `0.25s` mechanical shutdown settle when switching ignition off (`ShutdownSound`), while preserving the existing exhaust thump and self-start sound.
 - Added a procedural Bullet 350 electric self-start audio sequence (relay click, starter motor cranking against compression, irregular catch pulses, and smooth transition into the idle thump) synchronized with startup vibration and `EngineStarting` state.

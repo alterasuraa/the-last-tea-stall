@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod bike_model;
 mod bike_motion;
+mod env_audio;
 mod landmarks;
 mod menu;
 mod ride_fx;
@@ -157,6 +158,7 @@ fn main() {
                 landmarks::setup,
                 stall::setup,
                 ride_fx::setup,
+                env_audio::setup,
                 weather::setup,
             ),
         )
@@ -174,6 +176,7 @@ fn main() {
                 weather::render,
                 stall::update_arrival,
                 stall::update_hint,
+                env_audio::update,
             )
                 .chain()
                 .run_if(menu::riding)

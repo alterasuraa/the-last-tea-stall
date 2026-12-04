@@ -12,5 +12,6 @@
 See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the complete list of third-party crates and licensing notices.
 
 ## Assets
-- All 3D meshes, materials, and 24 kHz mono WAV audio are procedurally generated in Rust code.
+- All 3D meshes, materials, and motorcycle/rain procedural WAV audio are generated in Rust code.
+- Environmental nighttime field recordings (`assets/audio/environment/*.wav`) are derived from **CC0 1.0 Universal** Freesound recordings by `Defelozedd94`, `Sadiquecat`, `clif_creates`, and `SpinOpel` (see [assets/audio/LICENSES.md](assets/audio/LICENSES.md) for full provenance and hashes).
 - Application icon files (`assets/icon.ico` and `assets/icon.png`) were AI-generated specifically for this project using ChatGPT and are embedded at compile time for executable and window branding.
