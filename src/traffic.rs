@@ -1,10 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 alterasuraa
 
+use bevy::audio::{AudioSource, SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::Rng;
 
 use super::{Bike, ROAD_END, menu::Menu, stall::Arrival, track};
+
+const LORRY_RUNNING_01: &[u8] = include_bytes!("../assets/audio/traffic/lorry_running_01.wav");
+const LORRY_RUNNING_02: &[u8] = include_bytes!("../assets/audio/traffic/lorry_running_02.wav");
+const LORRY_RUNNING_03: &[u8] = include_bytes!("../assets/audio/traffic/lorry_running_03.wav");
+const LORRY_IDLE_01: &[u8] = include_bytes!("../assets/audio/traffic/lorry_idle_01.wav");
+
+const LORRY_ENGINE_LOCAL_POS: Vec3 = Vec3::new(0.0, 1.0, -2.2);
+const LORRY_SPATIAL_SCALE: f32 = 0.008;
+const LORRY_AUDIO_MAX_DIST: f32 = 100.0;
+const LORRY_IDLE_CROSSFADE_SECS: f32 = 0.45;
+const LORRY_GAIN_SMOOTH_RATE: f32 = 10.0;
+const LORRY_IDLE_SUBDUE: f32 = 0.72;
+const LORRY_DESPAWN_FADE_START: f32 = 62.0;
 
 const ONCOMING_LANE_X: f32 = 1.75;
 const SPAWN_AHEAD_DISTANCE: f32 = 225.0;
@@ -44,6 +58,69 @@ pub(super) struct OncomingLorry {
     speed_mps: f32,
     blocked: bool,
     side_contacted: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    running_idx: usize,
+    idle_blend: f32,
+    smoothed_gain: f32,
+    running_audio: Entity,
+    idle_audio: Entity,
+}
+
+fn smoothstep01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub(super) fn lorry_distance_gain(distance: f32) -> f32 {
+    if distance >= LORRY_AUDIO_MAX_DIST {
+        return 0.0;
+    }
+    const KNOTS: [(f32, f32); 6] = [
+        (0.0, 0.18),
+        (10.0, 0.120),
+        (25.0, 0.060),
+        (50.0, 0.020),
+        (75.0, 0.005),
+        (100.0, 0.0),
+    ];
+    let d = distance.max(0.0);
+    for w in KNOTS.windows(2) {
+        let (d0, g0) = w[0];
+        let (d1, g1) = w[1];
+        if d <= d1 {
+            let t = smoothstep01((d - d0) / (d1 - d0));
+            return g0 + (g1 - g0) * t;
+        }
+    }
+    0.0
+}
+
+impl OncomingLorry {
+    fn update_audio(&mut self, distance: f32, behind_distance: f32, dt: f32) -> (f32, f32) {
+        let mut target_gain = lorry_distance_gain(distance);
+        if behind_distance > LORRY_DESPAWN_FADE_START {
+            let fade_span = (DESPAWN_BEHIND_DISTANCE - LORRY_DESPAWN_FADE_START).max(1.0);
+            let fade = 1.0 - smoothstep01((behind_distance - LORRY_DESPAWN_FADE_START) / fade_span);
+            target_gain *= fade;
+        }
+        let alpha = 1.0 - (-LORRY_GAIN_SMOOTH_RATE * dt.max(0.0)).exp();
+        self.smoothed_gain += (target_gain - self.smoothed_gain) * alpha;
+        if self.smoothed_gain < 1e-5 && target_gain == 0.0 {
+            self.smoothed_gain = 0.0;
+        }
+
+        let target_blend = if self.blocked { 1.0 } else { 0.0 };
+        let blend_step = dt.max(0.0) / LORRY_IDLE_CROSSFADE_SECS;
+        if self.idle_blend < target_blend {
+            self.idle_blend = (self.idle_blend + blend_step).min(1.0);
+        } else if self.idle_blend > target_blend {
+            self.idle_blend = (self.idle_blend - blend_step).max(0.0);
+        }
+
+        let running_gain = self.smoothed_gain * (1.0 - self.idle_blend);
+        let idle_gain = self.smoothed_gain * self.idle_blend * LORRY_IDLE_SUBDUE;
+        (running_gain, idle_gain)
+    }
 }
 
 #[derive(Clone)]
@@ -59,6 +136,8 @@ pub(super) struct LorryAssets {
     cab_shell: Mesh3d,
     cab_transform: Transform,
     cab_materials: [Handle<StandardMaterial>; 4],
+    running_engines: [Handle<AudioSource>; 3],
+    idle_engine: Handle<AudioSource>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -106,6 +185,7 @@ pub(super) fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut audio: ResMut<Assets<AudioSource>>,
 ) {
     let cube = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
     let cyl = meshes.add(Cylinder::new(0.5, 1.0));
@@ -262,11 +342,28 @@ pub(super) fn setup(
         }
     }
 
+    let running_engines = [
+        audio.add(AudioSource {
+            bytes: LORRY_RUNNING_01.into(),
+        }),
+        audio.add(AudioSource {
+            bytes: LORRY_RUNNING_02.into(),
+        }),
+        audio.add(AudioSource {
+            bytes: LORRY_RUNNING_03.into(),
+        }),
+    ];
+    let idle_engine = audio.add(AudioSource {
+        bytes: LORRY_IDLE_01.into(),
+    });
+
     commands.insert_resource(LorryAssets {
         shared_parts,
         cab_shell: Mesh3d(cube),
         cab_transform: at(0.0, 1.66, -2.35, 2.08, 1.80, 1.60),
         cab_materials,
+        running_engines,
+        idle_engine,
     });
 }
 
@@ -369,10 +466,33 @@ fn spawn_lorry(
     commands: &mut Commands,
     assets: &LorryAssets,
     cab_idx: usize,
+    #[cfg_attr(not(test), allow(dead_code))]
+    running_idx: usize,
     road_z: f32,
     speed_mps: f32,
 ) {
     let cab_mat = assets.cab_materials[cab_idx % assets.cab_materials.len()].clone();
+    let chosen_running = running_idx % assets.running_engines.len();
+    let spatial_settings = PlaybackSettings::LOOP
+        .with_volume(Volume::Linear(0.0))
+        .with_spatial(true)
+        .with_spatial_scale(SpatialScale::new(LORRY_SPATIAL_SCALE));
+
+    let running_audio = commands
+        .spawn((
+            AudioPlayer::new(assets.running_engines[chosen_running].clone()),
+            spatial_settings,
+            Transform::from_translation(LORRY_ENGINE_LOCAL_POS),
+        ))
+        .id();
+    let idle_audio = commands
+        .spawn((
+            AudioPlayer::new(assets.idle_engine.clone()),
+            spatial_settings,
+            Transform::from_translation(LORRY_ENGINE_LOCAL_POS),
+        ))
+        .id();
+
     commands
         .spawn((
             OncomingLorry {
@@ -380,10 +500,16 @@ fn spawn_lorry(
                 speed_mps,
                 blocked: false,
                 side_contacted: false,
+                running_idx: chosen_running,
+                idle_blend: 0.0,
+                smoothed_gain: 0.0,
+                running_audio,
+                idle_audio,
             },
             lorry_transform(road_z),
             Visibility::default(),
         ))
+        .add_children(&[running_audio, idle_audio])
         .with_children(|parent| {
             parent.spawn((
                 assets.cab_shell.clone(),
@@ -420,6 +546,7 @@ pub(super) fn update(
     assets: Res<LorryAssets>,
     mut bikes: Query<(&mut Bike, &mut Transform)>,
     mut lorries: Query<(Entity, &mut OncomingLorry, &mut Transform), Without<Bike>>,
+    mut audio_sinks: Query<&mut SpatialAudioSink>,
     mut state: Local<TrafficState>,
 ) {
     state.ensure_init();
@@ -468,6 +595,21 @@ pub(super) fn update(
             continue;
         }
         *pose = lorry_transform(lorry.road_z);
+        let engine_world = track::position(Vec3::new(
+            ONCOMING_LANE_X,
+            LORRY_ENGINE_LOCAL_POS.y,
+            lorry.road_z - LORRY_ENGINE_LOCAL_POS.z,
+        ));
+        let rider_world = track::position(bike_pose.translation);
+        let distance = engine_world.distance(rider_world);
+        let behind_distance = (lorry.road_z - bike_pose.translation.z).max(0.0);
+        let (running_gain, idle_gain) = lorry.update_audio(distance, behind_distance, dt);
+        if let Ok(mut sink) = audio_sinks.get_mut(lorry.running_audio) {
+            sink.set_volume(Volume::Linear(running_gain));
+        }
+        if let Ok(mut sink) = audio_sinks.get_mut(lorry.idle_audio) {
+            sink.set_volume(Volume::Linear(idle_gain));
+        }
         active_count += 1;
     }
     state.prev_bike_pos = Some(bike_pose.translation);
@@ -493,7 +635,15 @@ pub(super) fn update(
                 rng.random_range(LORRY_SPEED_RANGE_KMH.0..=LORRY_SPEED_RANGE_KMH.1) / KMH_PER_MPS;
             let cab_idx = state.next_cab;
             state.next_cab = (state.next_cab + 1) % assets.cab_materials.len();
-            spawn_lorry(&mut commands, &assets, cab_idx, spawn_z, speed_mps);
+            let running_idx = rng.random_range(0..assets.running_engines.len());
+            spawn_lorry(
+                &mut commands,
+                &assets,
+                cab_idx,
+                running_idx,
+                spawn_z,
+                speed_mps,
+            );
             break;
         }
     }
@@ -507,6 +657,7 @@ mod tests {
         let mut world = World::new();
         let meshes = Assets::<Mesh>::default();
         let materials = Assets::<StandardMaterial>::default();
+        let audio = Assets::<AudioSource>::default();
         world.insert_resource(Menu::default());
         world.insert_resource(Time::<()>::default());
         world.insert_resource(ButtonInput::<KeyCode>::default());
@@ -516,6 +667,7 @@ mod tests {
         setup_sched.add_systems(setup);
         world.insert_resource(meshes);
         world.insert_resource(materials);
+        world.insert_resource(audio);
         setup_sched.run(&mut world);
 
         let bike = world
@@ -592,6 +744,11 @@ mod tests {
             speed_mps: 16.0,
             blocked: false,
             side_contacted: false,
+            running_idx: 0,
+            idle_blend: 0.0,
+            smoothed_gain: 0.0,
+            running_audio: Entity::PLACEHOLDER,
+            idle_audio: Entity::PLACEHOLDER,
         };
 
         let (kind, impact) = resolve_swept_collision(
@@ -661,6 +818,11 @@ mod tests {
             speed_mps: 15.0,
             blocked: false,
             side_contacted: false,
+            running_idx: 0,
+            idle_blend: 0.0,
+            smoothed_gain: 0.0,
+            running_audio: Entity::PLACEHOLDER,
+            idle_audio: Entity::PLACEHOLDER,
         };
         let (kind, impact) = resolve_swept_collision(
             Vec3::new(-1.4, 0.0, -538.0),
@@ -746,11 +908,140 @@ mod tests {
                 speed_mps: 12.0,
                 blocked: false,
                 side_contacted: false,
+                running_idx: 0,
+                idle_blend: 0.0,
+                smoothed_gain: 0.0,
+                running_audio: Entity::PLACEHOLDER,
+                idle_audio: Entity::PLACEHOLDER,
             },
             Transform::default(),
         ));
         world.resource_mut::<Menu>().restart = true;
         schedule.run(&mut world);
         assert_eq!(world.query::<&OncomingLorry>().iter(&world).count(), 0);
+        assert_eq!(world.query::<&AudioPlayer>().iter(&world).count(), 0);
+    }
+
+    #[test]
+    fn lorry_distance_gain_matches_targets_and_bounds() {
+        assert_eq!(lorry_distance_gain(150.0), 0.0);
+        assert_eq!(lorry_distance_gain(100.0), 0.0);
+        assert!((lorry_distance_gain(75.0) - 0.005).abs() < 1e-5);
+        assert!((lorry_distance_gain(50.0) - 0.020).abs() < 1e-5);
+        assert!((lorry_distance_gain(25.0) - 0.060).abs() < 1e-5);
+        assert!((lorry_distance_gain(10.0) - 0.120).abs() < 1e-5);
+        assert!(lorry_distance_gain(0.0) <= 0.20);
+
+        let mut prev = lorry_distance_gain(0.0);
+        for d in 1..=120 {
+            let g = lorry_distance_gain(d as f32);
+            assert!(g <= prev + 1e-6 && g <= 0.20 && g >= 0.0);
+            prev = g;
+        }
+    }
+
+    #[test]
+    fn running_idle_crossfade_and_despawn_fade_stay_smooth() {
+        let mut lorry = OncomingLorry {
+            road_z: -540.0,
+            speed_mps: 14.0,
+            blocked: false,
+            side_contacted: false,
+            running_idx: 1,
+            idle_blend: 0.0,
+            smoothed_gain: 0.0,
+            running_audio: Entity::PLACEHOLDER,
+            idle_audio: Entity::PLACEHOLDER,
+        };
+
+        for _ in 0..40 {
+            let (run_g, idle_g) = lorry.update_audio(10.0, 0.0, 0.05);
+            assert!(run_g <= 0.20);
+            assert_eq!(idle_g, 0.0);
+        }
+        assert!((lorry.smoothed_gain - 0.120).abs() < 0.005);
+
+        lorry.blocked = true;
+        for _ in 0..5 {
+            let (run_g, idle_g) = lorry.update_audio(10.0, 0.0, 0.05);
+            assert!(run_g > 0.0 && idle_g > 0.0);
+        }
+        for _ in 0..10 {
+            lorry.update_audio(10.0, 0.0, 0.05);
+        }
+        let (run_g, idle_g) = lorry.update_audio(10.0, 0.0, 0.05);
+        assert_eq!(run_g, 0.0);
+        assert!(idle_g > 0.0 && idle_g <= 0.120 * LORRY_IDLE_SUBDUE + 0.005);
+
+        lorry.blocked = false;
+        for _ in 0..15 {
+            lorry.update_audio(10.0, 0.0, 0.05);
+        }
+        let (run_g, idle_g) = lorry.update_audio(10.0, 0.0, 0.05);
+        assert_eq!(idle_g, 0.0);
+        assert!(run_g > 0.10);
+
+        for _ in 0..40 {
+            lorry.update_audio(75.0, DESPAWN_BEHIND_DISTANCE, 0.05);
+        }
+        let (run_g, idle_g) = lorry.update_audio(75.0, DESPAWN_BEHIND_DISTANCE, 0.05);
+        assert_eq!(run_g, 0.0);
+        assert_eq!(idle_g, 0.0);
+    }
+
+    #[test]
+    fn lorry_audio_assets_emitter_placement_and_cleanup() {
+        let (mut world, bike_entity) = test_world(-3_320.0, 15.0);
+        {
+            let assets = world.resource::<LorryAssets>();
+            let audio_assets = world.resource::<Assets<AudioSource>>();
+            for h in &assets.running_engines {
+                assert!(audio_assets.get(h).is_some());
+            }
+            assert!(audio_assets.get(&assets.idle_engine).is_some());
+            assert_ne!(assets.running_engines[0], assets.running_engines[1]);
+            assert_ne!(assets.running_engines[1], assets.running_engines[2]);
+            assert_ne!(assets.running_engines[0], assets.running_engines[2]);
+        }
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update);
+        schedule.initialize(&mut world).unwrap();
+        schedule.run(&mut world);
+
+        let (lorry_entity, running_idx, running_audio, idle_audio) = {
+            let (e, lorry) = world.query::<(Entity, &OncomingLorry)>().single(&world).unwrap();
+            (e, lorry.running_idx, lorry.running_audio, lorry.idle_audio)
+        };
+        assert!(running_idx < 3);
+        let run_tf = world.get::<Transform>(running_audio).unwrap();
+        let idle_tf = world.get::<Transform>(idle_audio).unwrap();
+        assert_eq!(run_tf.translation, LORRY_ENGINE_LOCAL_POS);
+        assert_eq!(idle_tf.translation, LORRY_ENGINE_LOCAL_POS);
+        assert_eq!(
+            world.get::<ChildOf>(running_audio).unwrap().parent(),
+            lorry_entity
+        );
+        let run_settings = world.get::<PlaybackSettings>(running_audio).unwrap();
+        assert!(run_settings.spatial);
+        assert_eq!(
+            run_settings.spatial_scale.unwrap().0,
+            Vec3::splat(LORRY_SPATIAL_SCALE)
+        );
+        assert_eq!(
+            world.get::<AudioPlayer>(running_audio).unwrap().0,
+            world.resource::<LorryAssets>().running_engines[running_idx]
+        );
+        assert_eq!(world.query::<&AudioPlayer>().iter(&world).count(), 2);
+
+        world.resource_mut::<Arrival>().finished = true;
+        world
+            .query::<&mut OncomingLorry>()
+            .single_mut(&mut world)
+            .unwrap()
+            .road_z = world.get::<Transform>(bike_entity).unwrap().translation.z + DESPAWN_BEHIND_DISTANCE + 5.0;
+        schedule.run(&mut world);
+        assert_eq!(world.query::<&OncomingLorry>().iter(&world).count(), 0);
+        assert_eq!(world.query::<&AudioPlayer>().iter(&world).count(), 0);
     }
 }

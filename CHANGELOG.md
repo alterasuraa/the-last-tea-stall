@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added Stage 5.2B real spatial lorry engine audio using four embedded CC0 diesel recordings (`lorry_running_01`–`03`, `lorry_idle_01`), with per-encounter running sample selection, engine-bay spatial emitters following straights and bends via the existing `SpatialListener`, distance-attenuated gain curve (`> 100 m` silent to `<= 0.20` peak), `0.45 s` running/idle crossfade on frontal blockage, pause/resume support, and clean despawn/replay fade-out.
 - Redesigned the main menu ("A MIDNIGHT RIDE" / "The Last Tea Stall" / "Somewhere in South India.") with embedded SIL OFL 1.1 `Libre Baskerville` and `DM Sans` typography, a dedicated procedural nocturnal road-and-streetlamp backdrop, text-only secondary navigation (`Controls`, `Credits`, `Quit`), dedicated `Controls` and `Credits` screens, and automatic hiding of gameplay HUD (`GearDisplay`, `StallHint`) outside `Screen::Riding`.
 - Fixed Stage 5.1 lorry collision recovery (frozen contact state without ratcheting/dragging, zero-speed lateral steering escape, single impact jolt) and replaced oncoming high-beam glare billboards with Bevy native HDR `Bloom` (`intensity: 0.55`, `low_frequency_boost: 0.95`, `threshold: 5.5`, `Additive`) driven by `LinearRgba::rgb(250.0, 230.0, 190.0)` lorry headlamp lenses.
 - Added Stage 5.1 occasional oncoming Indian goods lorries (`2–4` sparse encounters per ride at `40–60 km/h` in the right-hand oncoming lane, with restrained downward halogen headlamps, muted cab variants, and clean spawn/despawn lifecycle).

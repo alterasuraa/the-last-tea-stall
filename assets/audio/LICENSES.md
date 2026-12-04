@@ -64,3 +64,47 @@ All files were prepared offline using **FFmpeg 8.0** (not bundled or used at run
    - **Original SHA-256**: `5B129B4BDB519210D047CD4624549677960E633AFCDFD34CD8FAF15E96FA5340`
 
 *(Note: `522299__defelozedd94__crickets-at-night-raw-sound.wav`, SHA-256 `949E183E5FD3A03EF590633E7A349C35C401C30BBC9FE41258CB86AA41679295`, CC0 1.0 Universal by `Defelozedd94` at https://freesound.org/people/Defelozedd94/sounds/522299/, was inspected but not needed because the cleaned recording `522298` provided three clean segments.)*
+
+## Traffic Audio Assets (`assets/audio/traffic/`)
+
+Prepared offline using **FFmpeg 8.0** (`-vn -ac 1 -ar 24000 -c:a pcm_s16le`: mono, 24,000 Hz, signed 16-bit PCM WAV) from verified **CC0 1.0 Universal** Freesound recordings by `kyles`. Looping excerpts (`lorry_idle_01`, `lorry_running_01`–`03`) use a `0.15 s` linear seam overlap crossfade (`afade` + `amix` + `concat`) for click-free looping; `lorry_pass_reference.wav` uses `0.15 s` linear edge fades.
+
+| Processed File | Duration | Size | Processed SHA-256 | Source Extraction (`-ss` / `-t`) | Processing |
+| --- | --- | --- | --- | --- | --- |
+| `traffic/lorry_idle_01.wav` | `6.00 s` | `288,078 B` | `DB6AD3BA259E3C375F9E626F0F1F917C7ADEB5C65EBE03CA45DDBCDA26DE1443` | `637514` (`2.00 s` – `8.15 s`, loop `6.00 s`) | `0.15 s` seam crossfade |
+| `traffic/lorry_running_01.wav` | `6.00 s` | `288,078 B` | `DD8FB7D8FA6A790B7090919FD18F1E5B91AC001F1B7A658B3461E1209B10ED81` | `637514` (`9.00 s` – `15.15 s`, loop `6.00 s`) | `0.15 s` seam crossfade |
+| `traffic/lorry_running_02.wav` | `4.60 s` | `220,878 B` | `C58A8BA9DC67E2BF84018A5AC0714F4D8C433BE3FE94CACBBCE3E629FFE7DD5A` | `637913` (`6.00 s` – `10.75 s`, loop `4.60 s`) | `0.15 s` seam crossfade |
+| `traffic/lorry_running_03.wav` | `4.20 s` | `201,678 B` | `FA40415BCFD4009BDD7C9EBDDC06058EEAD8768EADC3B52623755871735DB0F7` | `637914` (`6.20 s` – `10.55 s`, loop `4.20 s`) | `0.15 s` seam crossfade |
+| `traffic/lorry_pass_reference.wav` | `13.50 s` | `648,078 B` | `F040EE093451F0B1697F6150C23698EE844F23D9A387FB3D8818BA88CE275877` | `637503` (`3.00 s` – `16.50 s`, `13.50 s`) | `afade=t=in:st=0:d=0.15,afade=t=out:st=13.35:d=0.15` |
+
+**Combined traffic processed size**: `1,646,790` bytes (`1.571 MiB`).
+
+### Traffic Source Recordings
+
+1. **engine big truck diesel combine steady or idle.flac** (`637514`)
+   - **Creator**: `kyles`
+   - **URL**: https://freesound.org/people/kyles/sounds/637514/
+   - **License**: CC0 1.0 Universal (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - **Original File**: `637514__kyles__engine-big-truck-diesel-combine-steady-or-idle.flac` (`48000 Hz`, `1 ch`, `16-bit`, `19.02 s`)
+   - **Original SHA-256**: `A30AC5E6AC5774610DDAE7775C906351D9FB1A2CE8E7B6246C67482B9F4E4C6B`
+
+2. **truck big diesel engine work up a hill sustained rev and pass by1.flac** (`637913`)
+   - **Creator**: `kyles`
+   - **URL**: https://freesound.org/people/kyles/sounds/637913/
+   - **License**: CC0 1.0 Universal (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - **Original File**: `637913__kyles__truck-big-diesel-engine-work-up-a-hill-sustained-rev-and-pass-by1.flac` (`48000 Hz`, `2 ch`, `16-bit`, `28.58 s`)
+   - **Original SHA-256**: `25E626924DDF5B4685593977A47B90FCFAEE2C4310F4E0C523212B4FA476484B`
+
+3. **truck big diesel engine work up a hill sustained rev and pass by2.flac** (`637914`)
+   - **Creator**: `kyles`
+   - **URL**: https://freesound.org/people/kyles/sounds/637914/
+   - **License**: CC0 1.0 Universal (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - **Original File**: `637914__kyles__truck-big-diesel-engine-work-up-a-hill-sustained-rev-and-pass-by2.flac` (`48000 Hz`, `1 ch`, `16-bit`, `25.00 s`)
+   - **Original SHA-256**: `D21B2F9602B43B08EECD14CEBF9D725BE95C808B9230B17D5AAF40002D26C69D`
+
+4. **dump truck pass close heavy mid frequency diesel engine doppler.flac** (`637503`)
+   - **Creator**: `kyles`
+   - **URL**: https://freesound.org/people/kyles/sounds/637503/
+   - **License**: CC0 1.0 Universal (`https://creativecommons.org/publicdomain/zero/1.0/`)
+   - **Original File**: `637503__kyles__dump-truck-pass-close-heavy-mid-frequency-diesel-engine-doppler.flac` (`48000 Hz`, `2 ch`, `16-bit`, `27.00 s`)
+   - **Original SHA-256**: `00232555E3D2A80422516B43B6B858845194DF2CFDFADB59F39E53B486D78AB6`
