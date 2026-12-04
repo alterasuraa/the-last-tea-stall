@@ -12,8 +12,10 @@ pub(super) const SAMPLE_RATE: u32 = 24_000;
 const UPSHIFT_KMH: [f32; 4] = [22.0, 42.0, 62.0, 82.0];
 const DOWNSHIFT_KMH: [f32; 4] = [16.0, 34.0, 53.0, 72.0];
 const DRIVE_ACCELERATION: [f32; 5] = [2.6, 2.25, 1.9, 1.65, 1.55];
-const RPM_PER_MPS: [f32; 5] = [565.0, 310.0, 211.0, 158.0, 112.0];
 const SHIFT_CUT_SECONDS: f32 = 0.23;
+const IDLE_RPM: f32 = 760.0;
+const MAX_RPM: f32 = 3_400.0;
+const SHUTDOWN_DURATION: f32 = 0.25;
 
 #[derive(Default)]
 pub(super) struct Gearbox {
@@ -46,10 +48,6 @@ impl Gearbox {
         } else {
             DRIVE_ACCELERATION[self.gear]
         }
-    }
-
-    fn pitch(&self, speed: f32) -> f32 {
-        (850.0 + speed * RPM_PER_MPS[self.gear]).max(950.0) / 1000.0
     }
 }
 
@@ -194,6 +192,87 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn virtual_rpm_stays_within_bullet_bounds_and_responds_to_load() {
+        let idle = target_virtual_rpm(0.0, 0.0);
+        assert!((650.0..=800.0).contains(&idle));
+        assert!((rpm_to_pitch(idle) - 0.76).abs() < 0.01);
+
+        let cruise_30 = target_virtual_rpm(30.0 / KMH_PER_MPS, 0.0);
+        let cruise_60 = target_virtual_rpm(60.0 / KMH_PER_MPS, 0.0);
+        let cruise_100 = target_virtual_rpm(100.0 / KMH_PER_MPS, 0.0);
+        assert!(idle < cruise_30 && cruise_30 < cruise_60 && cruise_60 < cruise_100);
+        assert!(cruise_100 <= MAX_RPM);
+
+        let accel_60 = target_virtual_rpm(60.0 / KMH_PER_MPS, 1.0);
+        assert!(accel_60 > cruise_60);
+        assert!(target_virtual_rpm(110.0 / KMH_PER_MPS, 1.0) <= MAX_RPM);
+    }
+
+    #[test]
+    fn update_engine_initializes_and_manages_shutdown_lifecycle() {
+        let mut world = World::new();
+        let mut audio = Assets::<AudioSource>::default();
+        let handle = audio.add(AudioSource {
+            bytes: vec![0; 44].into(),
+        });
+        world.insert_resource(audio);
+        world.insert_resource(RideSounds {
+            bump: handle.clone(),
+            shift: handle.clone(),
+            starter: handle.clone(),
+            shutdown: handle,
+        });
+        world.insert_resource(crate::menu::Menu::default());
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(Arrival::default());
+
+        let bike_entity = world.spawn(Bike::default()).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_engine);
+        schedule
+            .initialize(&mut world)
+            .expect("update_engine must initialize without B0001 conflicts");
+
+        // IgnitionOff -> no shutdown sound.
+        schedule.run(&mut world);
+        assert_eq!(
+            world.query::<&ShutdownSound>().iter(&world).count(),
+            0
+        );
+
+        // EngineRunning -> IgnitionOff spawns one ShutdownSound.
+        world.get_mut::<Bike>(bike_entity).unwrap().power = PowerState::EngineRunning;
+        schedule.run(&mut world);
+        world.get_mut::<Bike>(bike_entity).unwrap().power = PowerState::IgnitionOff;
+        schedule.run(&mut world);
+        assert_eq!(
+            world.query::<&ShutdownSound>().iter(&world).count(),
+            1
+        );
+
+        // Subsequent EngineStarting cancels stale ShutdownSound and spawns StarterSound.
+        world.get_mut::<Bike>(bike_entity).unwrap().power = PowerState::EngineStarting;
+        schedule.run(&mut world);
+        assert_eq!(
+            world.query::<&ShutdownSound>().iter(&world).count(),
+            0
+        );
+        assert_eq!(
+            world.query::<&StarterSound>().iter(&world).count(),
+            1
+        );
+
+        // Replay reset clears active StarterSound.
+        world.resource_mut::<crate::menu::Menu>().restart = true;
+        schedule.run(&mut world);
+        assert_eq!(
+            world.query::<&StarterSound>().iter(&world).count(),
+            0
+        );
+    }
 }
 
 #[derive(Component)]
@@ -203,7 +282,13 @@ pub(super) struct PotholeMarker(usize);
 pub(super) struct EngineLoop;
 
 #[derive(Component)]
+pub(super) struct LoadLoop;
+
+#[derive(Component)]
 pub(super) struct StarterSound;
+
+#[derive(Component)]
+pub(super) struct ShutdownSound;
 
 #[derive(Component)]
 pub(super) struct GearDisplay;
@@ -213,6 +298,7 @@ pub(super) struct RideSounds {
     bump: Handle<AudioSource>,
     shift: Handle<AudioSource>,
     starter: Handle<AudioSource>,
+    shutdown: Handle<AudioSource>,
 }
 
 pub(super) fn setup(
@@ -290,17 +376,34 @@ pub(super) fn setup(
         envelope * (0.6 * tone(175.0, t) + 0.25 * tone(430.0, t))
     }));
 
+    let engine_load = audio.add(make_wav(SAMPLE_RATE * 48 / 100, |sample| {
+        // Phase-aligned companion harmonic layer that fades in under throttle load.
+        let cycle = SAMPLE_RATE * 12 / 100;
+        let t = (sample % cycle) as f32 / SAMPLE_RATE as f32;
+        let attack = (t / 0.005).min(1.0);
+        let tail = ((0.120 - t) / 0.018).clamp(0.0, 1.0);
+        let warmth = 0.45 * tone(98.0, t) + 0.28 * tone(147.0, t) * (-26.0 * t).exp();
+        attack * tail * (-24.0 * t).exp() * warmth
+    }));
+
     let starter = audio.add(starter_sound());
+    let shutdown = audio.add(shutdown_sound());
 
     commands.spawn((
         EngineLoop,
         AudioPlayer::new(engine),
         PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
     ));
+    commands.spawn((
+        LoadLoop,
+        AudioPlayer::new(engine_load),
+        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+    ));
     commands.insert_resource(RideSounds {
         bump,
         shift,
         starter,
+        shutdown,
     });
 
     commands.spawn((
@@ -432,12 +535,40 @@ impl RideSounds {
     }
 }
 
-#[derive(Default)]
 pub(super) struct EngineState {
     gear: usize,
+    virtual_rpm: f32,
+    load: f32,
     pitch: f32,
     volume: f32,
+    load_volume: f32,
     starter_active: bool,
+    was_running: bool,
+}
+
+impl Default for EngineState {
+    fn default() -> Self {
+        Self {
+            gear: 0,
+            virtual_rpm: IDLE_RPM,
+            load: 0.0,
+            pitch: IDLE_RPM / 1000.0,
+            volume: 0.0,
+            load_volume: 0.0,
+            starter_active: false,
+            was_running: false,
+        }
+    }
+}
+
+fn target_virtual_rpm(speed_mps: f32, load: f32) -> f32 {
+    let speed_kmh = (speed_mps * KMH_PER_MPS).max(0.0);
+    let cruise_rpm = IDLE_RPM + 18.0 * speed_kmh + 0.029 * speed_kmh * speed_kmh;
+    (cruise_rpm + 260.0 * load.clamp(0.0, 1.0)).clamp(IDLE_RPM, MAX_RPM)
+}
+
+fn rpm_to_pitch(rpm: f32) -> f32 {
+    (rpm / 1000.0).clamp(0.75, MAX_RPM / 1000.0)
 }
 
 pub(super) fn update_engine(
@@ -447,8 +578,10 @@ pub(super) fn update_engine(
     keys: Res<ButtonInput<KeyCode>>,
     arrival: Res<Arrival>,
     bikes: Query<&Bike>,
-    mut engines: Query<&mut AudioSink, With<EngineLoop>>,
-    starters: Query<Entity, With<StarterSound>>,
+    mut engines: Query<&mut AudioSink, (With<EngineLoop>, Without<LoadLoop>)>,
+    mut load_loops: Query<&mut AudioSink, (With<LoadLoop>, Without<EngineLoop>)>,
+    starters: Query<Entity, (With<StarterSound>, Without<ShutdownSound>)>,
+    shutdowns: Query<Entity, (With<ShutdownSound>, Without<StarterSound>)>,
     mut displays: Query<&mut Text, With<GearDisplay>>,
     mut state: Local<EngineState>,
     sounds: Res<RideSounds>,
@@ -458,12 +591,30 @@ pub(super) fn update_engine(
     };
 
     let restarting = keys.just_pressed(KeyCode::KeyR) || menu.restart;
-    if restarting || bike.power == PowerState::IgnitionOff {
+    if restarting {
         for entity in &starters {
             commands.entity(entity).despawn();
         }
+        for entity in &shutdowns {
+            commands.entity(entity).despawn();
+        }
+        *state = EngineState::default();
+    } else if bike.power == PowerState::IgnitionOff {
+        for entity in &starters {
+            commands.entity(entity).despawn();
+        }
+        if state.was_running {
+            commands.spawn((
+                ShutdownSound,
+                AudioPlayer::new(sounds.shutdown.clone()),
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.30)),
+            ));
+        }
         state.starter_active = false;
     } else if bike.power == PowerState::EngineStarting && !state.starter_active {
+        for entity in &shutdowns {
+            commands.entity(entity).despawn();
+        }
         commands.spawn((
             StarterSound,
             AudioPlayer::new(sounds.starter.clone()),
@@ -473,6 +624,7 @@ pub(super) fn update_engine(
     } else if bike.power != PowerState::EngineStarting {
         state.starter_active = false;
     }
+    state.was_running = bike.engine_running();
 
     let gearbox = &bike.gearbox;
     let shifting = gearbox.cut_remaining > 0.0;
@@ -484,36 +636,54 @@ pub(super) fn update_engine(
     }
     state.gear = gearbox.gear;
 
-    let target_pitch = gearbox.pitch(bike.speed);
-    let target_volume = if bike.power == PowerState::EngineStarting {
-        if bike.start_elapsed >= super::ENGINE_CATCH_TIME {
-            0.21 * ((bike.start_elapsed - super::ENGINE_CATCH_TIME)
+    let dt = time.delta_secs().min(0.05);
+    let target_load =
+        if bike.engine_running() && !arrival.finished && keys.pressed(KeyCode::KeyW) && !keys.pressed(KeyCode::KeyS) {
+            1.0
+        } else {
+            0.0
+        };
+    let load_rate = if target_load > state.load { 7.5 } else { 4.2 };
+    state.load += (target_load - state.load) * (1.0 - (-load_rate * dt).exp());
+
+    let target_rpm = target_virtual_rpm(bike.speed, state.load);
+    let rpm_rate = if target_rpm > state.virtual_rpm { 5.5 } else { 3.2 };
+    state.virtual_rpm += (target_rpm - state.virtual_rpm) * (1.0 - (-rpm_rate * dt).exp());
+    let target_pitch = rpm_to_pitch(state.virtual_rpm);
+
+    let (target_volume, target_load_volume) = if bike.power == PowerState::EngineStarting {
+        let catch = if bike.start_elapsed >= super::ENGINE_CATCH_TIME {
+            ((bike.start_elapsed - super::ENGINE_CATCH_TIME)
                 / (super::ENGINE_START_DURATION - super::ENGINE_CATCH_TIME))
                 .clamp(0.0, 1.0)
         } else {
             0.0
-        }
+        };
+        (0.21 * catch, 0.0)
     } else if !bike.engine_running() {
-        0.0
+        (0.0, 0.0)
     } else if arrival.finished {
-        0.24
-    } else if shifting {
-        0.055
-    } else if keys.pressed(KeyCode::KeyW) && !keys.pressed(KeyCode::KeyS) {
-        0.40
+        (0.24, 0.0)
     } else {
-        0.21
+        let base = 0.21 + 0.17 * state.load;
+        let cut = if shifting { 0.72 } else { 1.0 };
+        (base * cut, 0.11 * state.load * cut)
     };
 
-    let dt = time.delta_secs().min(0.05);
-    let pitch_rate = if shifting { 25.0 } else { 9.0 };
-    let volume_rate = if shifting { 35.0 } else { 14.0 };
+    let pitch_rate = 8.0;
+    let volume_rate = if !bike.engine_running() { 11.0 } else { 12.0 };
     state.pitch += (target_pitch - state.pitch) * (1.0 - (-pitch_rate * dt).exp());
     state.volume += (target_volume - state.volume) * (1.0 - (-volume_rate * dt).exp());
+    state.load_volume += (target_load_volume - state.load_volume) * (1.0 - (-volume_rate * dt).exp());
 
+    let pitch = state.pitch.max(0.75);
     if let Ok(mut sink) = engines.single_mut() {
-        sink.set_speed(state.pitch.max(0.75));
+        sink.set_speed(pitch);
         sink.set_volume(Volume::Linear(state.volume));
+    }
+    if let Ok(mut sink) = load_loops.single_mut() {
+        sink.set_speed(pitch);
+        sink.set_volume(Volume::Linear(state.load_volume));
     }
 
     if let Ok(mut display) = displays.single_mut() {
@@ -592,6 +762,33 @@ fn starter_sound() -> AudioSource {
                 + catch_pulse(super::ENGINE_CATCH_TIME + 0.115, 50.0, 0.44));
 
         ((relay + cranks + combustion) * 0.78).clamp(-0.90, 0.90)
+    })
+}
+
+fn shutdown_sound() -> AudioSource {
+    let count = (SAMPLE_RATE as f32 * SHUTDOWN_DURATION).round() as u32;
+    let mut rng = StdRng::seed_from_u64(353);
+    let mut lp_low = 0.0_f32;
+    let mut lp_mid = 0.0_f32;
+
+    make_wav(count, |sample| {
+        let t = sample as f32 / SAMPLE_RATE as f32;
+        let white = rng.random_range(-1.0_f32..1.0);
+        lp_low += (white - lp_low) * 0.03;
+        lp_mid += (white - lp_mid) * 0.14;
+
+        let tail = ((SHUTDOWN_DURATION - t) / 0.05).clamp(0.0, 1.0);
+        // Final decaying exhaust thump and soft mechanical settle.
+        let p1 = 0.44 * (-19.0 * t).exp() * (0.72 * tone(46.0, t) + 0.20 * tone(82.0, t));
+        let p2 = if t >= 0.105 {
+            let dt = t - 0.105;
+            0.24 * (dt / 0.004).min(1.0) * (-22.0 * dt).exp() * tone(39.0, dt)
+        } else {
+            0.0
+        };
+        let settle = 0.14 * (-16.0 * t).exp() * (lp_mid - lp_low);
+
+        (tail * (p1 + p2 + settle) * 0.80).clamp(-0.85, 0.85)
     })
 }
 
