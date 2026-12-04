@@ -1,1 +1,4 @@
 /target
+# Release packages
+/The-Last-Tea-Stall-*.zip
+/release/
