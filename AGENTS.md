@@ -71,6 +71,7 @@ Run from the repository root:
   - Include `LICENSE` and `THIRD_PARTY_LICENSES.md` in any future binary release packages.
   - Update `CHANGELOG.md` under `## Unreleased` for any meaningful gameplay, visual, or audio changes.
   - Run `cargo check` (and `cargo test` when touching physics, track math, hazards, or weather logic) after implementation and before finishing.
+  - Whenever ECS systems, query signatures, component filters, or system scheduling are modified, perform an actual runtime startup smoke test (`cargo run --locked`) to confirm the game launches to the title screen without `B0001` or other ECS panics—passing `cargo check` and `cargo test` alone is not sufficient runtime validation. Where practical, add an ECS schedule initialization regression test (`Schedule::initialize`) to catch query conflicts.
   - Preserve existing uncommitted changes. Never revert
   or overwrite unrelated user modifications.
   - Do not commit or push changes unless explicitly requested.

@@ -12,8 +12,8 @@ use super::{
     Bike,
     bike_model::{
         LampMaterials, ModelParts, SPEEDO_MAX_KMH, SPEEDO_PIVOT, SPEEDO_START_ANGLE, SPEEDO_SWEEP,
-        SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, digit_mask, fork_angle, indicator_colors,
-        tail_lamp_colors, telltale_colors,
+        SPEEDO_TILT, STEERING_PIVOT, WHEEL_RADIUS, Wheel, digit_mask, fork_angle,
+        high_beam_telltale_colors, indicator_colors, tail_lamp_colors, telltale_colors,
     },
 };
 
@@ -201,6 +201,7 @@ pub(super) struct MotionState {
     indicator: Option<IndicatorSide>,
     indicator_timer: f32,
     last_braking: Option<bool>,
+    last_high_beam: Option<bool>,
     last_indicator_lit: Option<(Option<IndicatorSide>, bool)>,
     last_odometer_tenths: Option<u32>,
 }
@@ -223,6 +224,7 @@ impl Default for MotionState {
             indicator: None,
             indicator_timer: 0.0,
             last_braking: None,
+            last_high_beam: None,
             last_indicator_lit: None,
             last_odometer_tenths: None,
         }
@@ -238,7 +240,14 @@ pub(super) fn animate(
     mut materials: ResMut<Assets<StandardMaterial>>,
     bikes: Query<&Bike>,
     mut parts: Query<(&MotionPart, &mut Transform), (Without<Bike>, Without<ChaseCamera>)>,
-    anchors: Query<&Transform, (Without<MotionPart>, Without<ChaseCamera>)>,
+    anchors: Query<
+        &Transform,
+        (
+            Without<MotionPart>,
+            Without<ChaseCamera>,
+            Without<crate::weather::Headlight>,
+        ),
+    >,
     mut cameras: Query<
         (
             &ChildOf,
@@ -251,6 +260,15 @@ pub(super) fn animate(
     >,
     mut tail_lights: Query<&mut PointLight, (With<TailLight>, Without<IndicatorLight>)>,
     mut indicator_lights: Query<(&IndicatorLight, &mut PointLight), Without<TailLight>>,
+    mut headlights: Query<
+        (&mut SpotLight, &mut Transform),
+        (
+            With<crate::weather::Headlight>,
+            Without<MotionPart>,
+            Without<ChaseCamera>,
+            Without<Bike>,
+        ),
+    >,
     mut odometer: Query<(&OdometerSegment, &mut Visibility)>,
     mut state: Local<MotionState>,
 ) {
@@ -339,6 +357,22 @@ pub(super) fn animate(
                 IndicatorSide::Right => right_lit,
             };
             light.intensity = if active { 260.0 } else { 0.0 };
+        }
+    }
+
+    if state.last_high_beam != Some(bike.high_beam) {
+        state.last_high_beam = Some(bike.high_beam);
+        let (hb_base, hb_emissive) = high_beam_telltale_colors(bike.high_beam);
+        if let Some(mut mat) = materials.get_mut(&lamps.high_beam_telltale) {
+            mat.base_color = hb_base;
+            mat.emissive = hb_emissive;
+        }
+        let spec = beam_spec(bike.high_beam);
+        for (mut spot, _) in &mut headlights {
+            spot.intensity = spec.intensity;
+            spot.range = spec.range;
+            spot.inner_angle = spec.inner_angle;
+            spot.outer_angle = spec.outer_angle;
         }
     }
 
@@ -431,6 +465,16 @@ pub(super) fn animate(
         }
     }
 
+    let spec = beam_spec(bike.high_beam);
+    for (_, mut pose) in &mut headlights {
+        let mut base = Transform::from_xyz(0.0, 0.85 - 0.025 * bump, -0.90)
+            .looking_at(spec.target, Vec3::Y);
+        base.rotation = Quat::from_rotation_z(state.lean)
+            * base.rotation
+            * Quat::from_rotation_x(0.08 * bump);
+        *pose = base;
+    }
+
     // Smooth in world space so lane changes and the curve both create some lag.
     // Limit the lag in local space so braking cannot bring the camera into the bike.
     let desired = rig.translation + rig.rotation * CHASE_OFFSET;
@@ -496,5 +540,76 @@ fn suspension_dip(age: f32) -> f32 {
         let recover = (t - 0.19) / 0.81;
         let decay = (1.0 - recover) * (1.0 - recover);
         decay * (recover * 4.6).cos()
+    }
+}
+
+struct BeamSpec {
+    intensity: f32,
+    range: f32,
+    inner_angle: f32,
+    outer_angle: f32,
+    target: Vec3,
+}
+
+fn beam_spec(high_beam: bool) -> BeamSpec {
+    if high_beam {
+        BeamSpec {
+            intensity: 6_200_000.0,
+            range: 95.0,
+            inner_angle: 0.075,
+            outer_angle: 0.19,
+            target: Vec3::new(0.0, 0.35, -38.0),
+        }
+    } else {
+        BeamSpec {
+            intensity: 3_600_000.0,
+            range: 43.0,
+            inner_angle: 0.10,
+            outer_angle: 0.27,
+            target: Vec3::new(0.0, 0.0, -16.0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_beam_reaches_farther_with_a_narrower_higher_cone() {
+        let low = beam_spec(false);
+        let high = beam_spec(true);
+        assert!(high.range > low.range);
+        assert!(high.outer_angle < low.outer_angle);
+        assert!(high.inner_angle < low.inner_angle);
+        assert!(high.target.y > low.target.y);
+        assert!(high.target.z < low.target.z);
+
+        let (_, low_emissive) = high_beam_telltale_colors(false);
+        let (_, high_emissive) = high_beam_telltale_colors(true);
+        assert_eq!(
+            (low_emissive.red, low_emissive.green, low_emissive.blue),
+            (0.0, 0.0, 0.0)
+        );
+        assert!(high_emissive.blue > high_emissive.red);
+    }
+
+    #[test]
+    fn animate_system_initializes_without_query_conflicts() {
+        let mut world = World::new();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let parts = crate::bike_model::build(&mut meshes, &mut materials);
+        world.insert_resource(crate::menu::Menu::default());
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(crate::stall::Arrival::default());
+        world.insert_resource(parts.lamps);
+        world.insert_resource(materials);
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(animate);
+        schedule.initialize(&mut world).expect("animate schedule must initialize without B0001 conflicts");
+        schedule.run(&mut world);
     }
 }

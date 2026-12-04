@@ -64,6 +64,17 @@ pub(super) fn telltale_colors(lit: bool) -> (Color, LinearRgba) {
     }
 }
 
+pub(super) fn high_beam_telltale_colors(active: bool) -> (Color, LinearRgba) {
+    if active {
+        (
+            Color::srgb(0.18, 0.52, 1.0),
+            LinearRgba::rgb(0.28, 0.95, 2.6),
+        )
+    } else {
+        (Color::srgb(0.09, 0.23, 0.48), LinearRgba::ZERO)
+    }
+}
+
 pub(super) type ModelPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform);
 pub(super) type Wheel = (Vec3, Vec<ModelPart>);
 pub(super) type OdometerSegmentPart = (Mesh3d, MeshMaterial3d<StandardMaterial>, Transform, usize, u8);
@@ -74,6 +85,7 @@ pub(super) struct LampMaterials {
     pub(super) left_indicator: Handle<StandardMaterial>,
     pub(super) right_indicator: Handle<StandardMaterial>,
     pub(super) telltale_indicator: Handle<StandardMaterial>,
+    pub(super) high_beam_telltale: Handle<StandardMaterial>,
 }
 
 pub(super) struct ModelParts {
@@ -186,8 +198,10 @@ pub(super) fn build(
         perceptual_roughness: 0.7,
         ..default()
     });
+    let (hb_base, hb_emissive) = high_beam_telltale_colors(false);
     let highbeam_blue = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.09, 0.23, 0.48),
+        base_color: hb_base,
+        emissive: hb_emissive,
         perceptual_roughness: 0.45,
         ..default()
     });
@@ -721,6 +735,7 @@ pub(super) fn build(
             left_indicator,
             right_indicator,
             telltale_indicator,
+            high_beam_telltale: highbeam_blue,
         },
     }
 }

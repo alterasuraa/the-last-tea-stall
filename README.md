@@ -32,6 +32,7 @@ Grab the archive for your platform from [the Alpha 2 release](https://github.com
 | S | Brake / Brake light |
 | A / D | Steer |
 | Q / E | Left / Right turn indicator |
+| H | Toggle high/low beam |
 | C | Toggle tank camera |
 | Esc | Pause |
 | R | Restart the ride |

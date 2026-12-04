@@ -27,6 +27,7 @@ struct Bike {
     heading: f32,
     distance: f32,
     braking: bool,
+    high_beam: bool,
     bump_count: u32,
     gearbox: ride_fx::Gearbox,
     brake_pressure: f32,
@@ -183,6 +184,10 @@ fn ride(
         if arrival.finished {
             bike.braking = false;
             continue;
+        }
+
+        if keys.just_pressed(KeyCode::KeyH) {
+            bike.high_beam = !bike.high_beam;
         }
 
         let braking = keys.pressed(KeyCode::KeyS);
@@ -391,5 +396,11 @@ mod tests {
             }
             assert!(position.z <= -end);
         }
+    }
+
+    #[test]
+    fn bike_defaults_to_low_beam_on_start_and_replay() {
+        let bike = Bike::default();
+        assert!(!bike.high_beam);
     }
 }
