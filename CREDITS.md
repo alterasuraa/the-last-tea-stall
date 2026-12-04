@@ -14,4 +14,5 @@ See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for the complete list of 
 ## Assets
 - All 3D meshes, materials, and motorcycle/rain procedural WAV audio are generated in Rust code.
 - Environmental nighttime field recordings (`assets/audio/environment/*.wav`) are derived from **CC0 1.0 Universal** Freesound recordings by `Defelozedd94`, `Sadiquecat`, `clif_creates`, and `SpinOpel` (see [assets/audio/LICENSES.md](assets/audio/LICENSES.md) for full provenance and hashes).
+- Menu typography (`assets/fonts/*.ttf`) uses **Libre Baskerville** (Copyright 2012 The Libre Baskerville Project Authors) and **DM Sans** (Copyright 2014 The DM Sans Project Authors) under the **SIL Open Font License 1.1** (see [assets/fonts/LICENSES.md](assets/fonts/LICENSES.md)).
 - Application icon files (`assets/icon.ico` and `assets/icon.png`) were AI-generated specifically for this project using ChatGPT and are embedded at compile time for executable and window branding.
