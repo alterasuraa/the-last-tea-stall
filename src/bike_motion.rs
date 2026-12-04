@@ -234,6 +234,7 @@ pub(super) struct MotionState {
     last_bike_position: Option<Vec3>,
     arrival_blend: f32,
     speed_effect: f32,
+    brake_dive: f32,
     tank_camera: bool,
     tank_blend: f32,
     last_tail_state: Option<(bool, bool)>,
@@ -261,6 +262,7 @@ impl Default for MotionState {
             last_bike_position: None,
             arrival_blend: 0.0,
             speed_effect: 0.0,
+            brake_dive: 0.0,
             tank_camera: false,
             tank_blend: 0.0,
             last_tail_state: None,
@@ -563,13 +565,22 @@ pub(super) fn animate(
     let idle_vib =
         (state.idle_phase.sin() + 0.35 * (state.idle_phase * 2.0).sin()) * idle_factor;
 
+    let dive_moving = (bike.speed / 2.5).clamp(0.0, 1.0);
+    let brake_dive_target =
+        (0.12 * bike.rear_brake + 0.72 * bike.front_brake + 0.16 * bike.rear_brake * bike.front_brake)
+            * dive_moving;
+    state.brake_dive += (brake_dive_target - state.brake_dive) * (1.0 - (-10.0 * dt).exp());
+
     for (part, mut pose) in &mut parts {
         match part {
             MotionPart::Lean => pose.rotation = Quat::from_rotation_z(state.lean),
             MotionPart::Body => {
-                pose.translation.y = -0.025 * bump + 0.0014 * idle_vib + 0.0045 * start_vib;
+                pose.translation.y = -0.025 * bump
+                    - 0.014 * state.brake_dive
+                    + 0.0014 * idle_vib
+                    + 0.0045 * start_vib;
                 pose.rotation = Quat::from_rotation_x(
-                    0.17 * bump + 0.0018 * idle_vib + 0.008 * start_vib,
+                    0.17 * bump - 0.024 * state.brake_dive + 0.0018 * idle_vib + 0.008 * start_vib,
                 ) * Quat::from_rotation_z(0.0028 * idle_vib + 0.011 * start_vib);
             }
             MotionPart::Steering => {
@@ -609,12 +620,17 @@ pub(super) fn animate(
     state.camera_world = Some(rig.translation + rig.rotation * local_offset);
     let chase = Transform::from_translation(local_offset).looking_at(CHASE_FOCUS, Vec3::Y);
     let mut tank = Transform::from_translation(
-        TANK_OFFSET + Vec3::new(0.0, -0.018 * bump + 0.0007 * idle_vib + 0.0018 * start_vib, 0.0),
+        TANK_OFFSET
+            + Vec3::new(
+                0.0,
+                -0.018 * bump - 0.011 * state.brake_dive + 0.0007 * idle_vib + 0.0018 * start_vib,
+                0.0,
+            ),
     )
     .looking_at(TANK_FOCUS, Vec3::Y);
     tank.rotation = Quat::from_rotation_z(0.42 * state.lean + 0.0012 * idle_vib)
         * tank.rotation
-        * Quat::from_rotation_x(0.06 * bump + 0.0012 * start_vib);
+        * Quat::from_rotation_x(0.06 * bump - 0.012 * state.brake_dive + 0.0012 * start_vib);
     let riding_camera = Transform {
         translation: chase.translation.lerp(tank.translation, tank_mix),
         rotation: chase.rotation.slerp(tank.rotation, tank_mix),

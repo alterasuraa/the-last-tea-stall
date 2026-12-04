@@ -31,7 +31,9 @@ Grab the archive for your platform from [the Alpha 2 release](https://github.com
 | I | Toggle ignition |
 | Enter | Start engine |
 | W | Accelerate |
-| S | Brake / Brake light |
+| S | Rear brake / Brake light |
+| Space | Front brake / Brake light |
+| S + Space | Combined front & rear braking |
 | A / D | Steer |
 | Q / E | Left / Right turn indicator |
 | H | Toggle high/low beam |

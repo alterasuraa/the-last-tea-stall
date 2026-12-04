@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added independent rear (`S`), front (`Space`), and combined (`S + Space`) braking with progressive engagement/release, ABS-style wet-road grip limiting, subtle front suspension weight transfer, and tank-camera dip.
 - Added art-directed projected motorcycle road illumination (`ExtendedMaterial<StandardMaterial, RoadBeamExtension>` + embedded `road_beam.wesl`) with distinct low-beam, high-beam, and auxiliary-light profiles across road asphalt, markings, broken patches, and potholes while keeping surrounding trees and terrain dark.
 - Added compact `2×2` LED auxiliary fog lamps (`F`) mounted symmetrically below the front indicators, with downward-contained warm-white `SpotLight` beams (`58 m` range), green dashboard telltale, ignition/replay gating, and switch click feedback.
 - Expanded Stage 3 environmental audio with 15 non-overlapping cricket excerpts (`cricket_01`–`15`), 6 distant dog excerpts (`dog_01`–`06`), and `frog_01`, driven by zero-allocation shuffle bags (no cycle-boundary repeats) that remain active while stationary and after tea stall arrival.

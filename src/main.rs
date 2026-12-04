@@ -19,7 +19,13 @@ use bevy::{post_process::motion_blur::MotionBlur, prelude::*};
 const ROAD_END: f32 = -3_800.0;
 const NIGHT_COLOR: Color = Color::srgb(0.027, 0.027, 0.027);
 const MAX_SPEED: f32 = 110.0 / ride_fx::KMH_PER_MPS;
-const BRAKE_RAMP_SECONDS: f32 = 0.18;
+const BRAKE_ENGAGE_SECONDS: f32 = 0.16;
+const BRAKE_RELEASE_SECONDS: f32 = 0.14;
+const COAST_DECELERATION: f32 = 2.0;
+const REAR_BRAKE_DECEL: f32 = 2.5;
+const FRONT_BRAKE_DECEL: f32 = 5.5;
+const COMBINED_BRAKE_DECEL: f32 = 7.0;
+const WET_BRAKE_GRIP_LOSS: f32 = 0.28;
 const LEFT_EDGE: f32 = -3.5;
 const SHOULDER_SPEED: f32 = 1.5;
 pub(crate) const ENGINE_CATCH_TIME: f32 = 0.40;
@@ -59,7 +65,8 @@ struct Bike {
     bump_count: u32,
     bump_severity: f32,
     gearbox: ride_fx::Gearbox,
-    brake_pressure: f32,
+    rear_brake: f32,
+    front_brake: f32,
 }
 
 impl Bike {
@@ -308,6 +315,8 @@ fn ride(
 
         if arrival.finished {
             bike.braking = false;
+            bike.rear_brake = 0.0;
+            bike.front_brake = 0.0;
             bike.drive_demand = false;
             continue;
         }
@@ -336,22 +345,27 @@ fn ride(
             bike.indicator_timer = 0.0;
         }
 
-        let braking = keys.pressed(KeyCode::KeyS);
+        let rear_pressed = keys.pressed(KeyCode::KeyS);
+        let front_pressed = keys.pressed(KeyCode::Space);
+        let braking = rear_pressed || front_pressed;
         bike.braking = braking;
+        update_brake_demand(&mut bike.rear_brake, rear_pressed, dt);
+        update_brake_demand(&mut bike.front_brake, front_pressed, dt);
         let throttle = keys.pressed(KeyCode::KeyW) && !braking && bike.engine_running();
         bike.drive_demand = throttle;
         let speed = bike.speed;
         bike.gearbox.update(speed, throttle, dt);
 
         let acceleration = if braking {
-            braking_acceleration(&mut bike.brake_pressure, dt)
+            -braking_deceleration(bike.rear_brake, bike.front_brake, weather.wetness())
+        } else if throttle {
+            bike.gearbox.drive_acceleration()
         } else {
-            bike.brake_pressure = 0.0;
-            if throttle {
-                bike.gearbox.drive_acceleration()
-            } else {
-                -2.0
-            }
+            -COAST_DECELERATION.max(abs_limited_decel(
+                bike.rear_brake,
+                bike.front_brake,
+                weather.wetness(),
+            ))
         };
 
         bike.speed = (bike.speed + acceleration * dt).clamp(0.0, MAX_SPEED);
@@ -431,9 +445,27 @@ fn steer(
     (next, hit_edge)
 }
 
-fn braking_acceleration(pressure: &mut f32, dt: f32) -> f32 {
-    *pressure = (*pressure + dt / BRAKE_RAMP_SECONDS).min(1.0);
-    -2.0 - 9.0 * *pressure
+fn update_brake_demand(demand: &mut f32, active: bool, dt: f32) {
+    if active {
+        *demand = (*demand + dt / BRAKE_ENGAGE_SECONDS).min(1.0);
+    } else {
+        *demand = (*demand - dt / BRAKE_RELEASE_SECONDS).max(0.0);
+    }
+}
+
+/// Computes ABS-assisted braking deceleration (m/s^2) capped by weather wetness.
+fn abs_limited_decel(rear: f32, front: f32, wetness: f32) -> f32 {
+    let rear = rear.clamp(0.0, 1.0);
+    let front = front.clamp(0.0, 1.0);
+    let overlap = REAR_BRAKE_DECEL + FRONT_BRAKE_DECEL - COMBINED_BRAKE_DECEL;
+    let target = rear * REAR_BRAKE_DECEL + front * FRONT_BRAKE_DECEL - rear * front * overlap;
+    let grip = 1.0 - WET_BRAKE_GRIP_LOSS * wetness.clamp(0.0, 1.0);
+    target * grip
+}
+
+fn braking_deceleration(rear: f32, front: f32, wetness: f32) -> f32 {
+    let max_demand = rear.max(front).clamp(0.0, 1.0);
+    abs_limited_decel(rear, front, wetness) + COAST_DECELERATION * (1.0 - max_demand)
 }
 
 fn follow_track(
@@ -650,5 +682,141 @@ mod tests {
         // Replay resets Bike::default() with fog_lights off.
         let replayed = Bike::default();
         assert!(!replayed.fog_lights);
+    }
+
+    fn simulate_stop_distance(initial_kmh: f32, rear: bool, front: bool, wetness: f32) -> f32 {
+        let mut speed = initial_kmh / ride_fx::KMH_PER_MPS;
+        let mut rear_demand = 0.0_f32;
+        let mut front_demand = 0.0_f32;
+        let mut dist = 0.0_f32;
+        let dt = 1.0 / 60.0;
+        for _ in 0..3600 {
+            if speed <= 0.0 {
+                break;
+            }
+            update_brake_demand(&mut rear_demand, rear, dt);
+            update_brake_demand(&mut front_demand, front, dt);
+            let decel = braking_deceleration(rear_demand, front_demand, wetness);
+            speed = (speed - decel * dt).max(0.0);
+            dist += speed * dt;
+        }
+        assert_eq!(speed, 0.0, "bike should come to a complete stop");
+        dist
+    }
+
+    #[test]
+    fn braking_deceleration_progressive_engagement_release_and_abs_wet_grip() {
+        // Full dry targets.
+        assert!((braking_deceleration(1.0, 0.0, 0.0) - REAR_BRAKE_DECEL).abs() < 1e-4);
+        assert!((braking_deceleration(0.0, 1.0, 0.0) - FRONT_BRAKE_DECEL).abs() < 1e-4);
+        assert!((braking_deceleration(1.0, 1.0, 0.0) - COMBINED_BRAKE_DECEL).abs() < 1e-4);
+
+        // Front > rear, combined > front.
+        assert!(FRONT_BRAKE_DECEL > REAR_BRAKE_DECEL);
+        assert!(COMBINED_BRAKE_DECEL > FRONT_BRAKE_DECEL);
+
+        // Progressive engagement and release.
+        let mut demand = 0.0;
+        update_brake_demand(&mut demand, true, 0.08);
+        assert!(demand > 0.0 && demand < 1.0);
+        update_brake_demand(&mut demand, true, 0.16);
+        assert_eq!(demand, 1.0);
+        update_brake_demand(&mut demand, false, 0.07);
+        assert!(demand > 0.0 && demand < 1.0);
+        update_brake_demand(&mut demand, false, 0.14);
+        assert_eq!(demand, 0.0);
+
+        // Wet-road ABS grip reduction reduces deceleration cleanly.
+        assert!(braking_deceleration(1.0, 0.0, 1.0) < braking_deceleration(1.0, 0.0, 0.0));
+        assert!(braking_deceleration(0.0, 1.0, 1.0) < braking_deceleration(0.0, 1.0, 0.0));
+        assert!(braking_deceleration(1.0, 1.0, 1.0) < braking_deceleration(1.0, 1.0, 0.0));
+
+        // Stopping distance ordering and complete stop for 60, 80, 100 km/h dry & wet.
+        for &kmh in &[60.0_f32, 80.0, 100.0] {
+            let dry_rear = simulate_stop_distance(kmh, true, false, 0.0);
+            let dry_front = simulate_stop_distance(kmh, false, true, 0.0);
+            let dry_comb = simulate_stop_distance(kmh, true, true, 0.0);
+            let wet_rear = simulate_stop_distance(kmh, true, false, 1.0);
+            let wet_front = simulate_stop_distance(kmh, false, true, 1.0);
+            let wet_comb = simulate_stop_distance(kmh, true, true, 1.0);
+
+            assert!(dry_comb < dry_front && dry_front < dry_rear);
+            assert!(wet_comb < wet_front && wet_front < wet_rear);
+            assert!(dry_rear < wet_rear);
+            assert!(dry_front < wet_front);
+            assert!(dry_comb < wet_comb);
+            eprintln!(
+                "STOPPING_DIST {kmh:.0}kmh | dry: rear={dry_rear:.2}m front={dry_front:.2}m comb={dry_comb:.2}m | wet: rear={wet_rear:.2}m front={wet_front:.2}m comb={wet_comb:.2}m"
+            );
+        }
+    }
+
+    #[test]
+    fn ride_system_handles_braking_priority_ignition_off_and_replay() {
+        let mut world = World::new();
+        world.insert_resource(menu::Menu::default());
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(stall::Arrival::default());
+        world.insert_resource(ride_fx::Potholes::default());
+        world.insert_resource(weather::Weather::default());
+
+        let bike_entity = world
+            .spawn((
+                Bike {
+                    speed: 20.0,
+                    power: PowerState::IgnitionOff,
+                    ..default()
+                },
+                Transform::from_xyz(-1.4, 0.0, -50.0),
+            ))
+            .id();
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(ride);
+        schedule
+            .initialize(&mut world)
+            .expect("ride system must initialize without query conflicts");
+
+        // Front brake works with ignition off and activates braking (brake light flag).
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(std::time::Duration::from_secs_f32(0.05));
+        schedule.run(&mut world);
+        let b = world.get::<Bike>(bike_entity).unwrap();
+        assert!(b.braking);
+        assert!(b.front_brake > 0.0);
+        assert_eq!(b.rear_brake, 0.0);
+        assert!(b.speed < 20.0);
+
+        // Simultaneous W + S: braking takes priority over throttle.
+        {
+            let mut bike = world.get_mut::<Bike>(bike_entity).unwrap();
+            bike.power = PowerState::EngineRunning;
+            bike.speed = 15.0;
+        }
+        {
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Space);
+            keys.press(KeyCode::KeyS);
+            keys.press(KeyCode::KeyW);
+        }
+        world
+            .resource_mut::<Time<()>>()
+            .advance_by(std::time::Duration::from_secs_f32(0.05));
+        schedule.run(&mut world);
+        let b = world.get::<Bike>(bike_entity).unwrap();
+        assert!(b.braking);
+        assert!(!b.drive_demand);
+        assert!(b.speed < 15.0);
+
+        // Replay resets brake demands and braking flag.
+        world.resource_mut::<menu::Menu>().restart = true;
+        schedule.run(&mut world);
+        let b = world.get::<Bike>(bike_entity).unwrap();
+        assert!(!b.braking);
+        assert_eq!(b.rear_brake, 0.0);
+        assert_eq!(b.front_brake, 0.0);
     }
 }
